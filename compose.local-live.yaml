@@ -1,0 +1,36 @@
+# Local controller plus digest-pinned, relay-only Docker worker topology.
+# No target or database container is required. No service publishes a port.
+x-runtime: &runtime
+  image: ${ISOLATED_PINNED_IMAGE:?prebuilt digest reference required}
+  read_only: true
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=32m
+
+services:
+  relay:
+    <<: *runtime
+    entrypoint: ["python", "-m", "swarm_harness.isolated_rpc_gateway_lab"]
+    user: "10001:10001"
+    environment:
+      ISOLATED_HOST_RELAY_PORT: ${ISOLATED_HOST_RELAY_PORT:?controller relay port required}
+      ISOLATED_HOST_RPC_PORT: ${ISOLATED_HOST_RPC_PORT:?controller RPC port required}
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    networks: [worker_net, host_net]
+
+  worker:
+    <<: *runtime
+    entrypoint: ["python", "-m", "swarm_harness.isolated_rpc_dispatcher"]
+    user: "10001:10001"
+    networks: [worker_net]
+
+networks:
+  worker_net:
+    internal: true
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  host_net:
+    driver: bridge

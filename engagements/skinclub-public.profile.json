@@ -1,0 +1,36 @@
+{
+  "schema": "conquer-program-profile-v1",
+  "program_id": "bugcrowd-skinclub-public",
+  "source_url": "https://bugcrowd.com/engagements/skinclub-public",
+  "source_last_updated": "2026-12-28T19:41:03Z",
+  "reviewed_at": "2026-12-31T12:04:19Z",
+  "dns_wildcards": [
+    "*.skin.club",
+    "*.cs2.club",
+    "*.sc-auth.net",
+    "*.usc-auth.net"
+  ],
+  "named_non_dns_scope": [
+    "SKIN.CLUB's own Steam integration: trade bot accounts and services, Steam API key handling, and trade-offer creation, verification and crediting. Steam and Valve services themselves are excluded."
+  ],
+  "required_researcher_header": "X-Bug-Bounty",
+  "reward_eligible_email_domain": "bugcrowdninja.com",
+  "program_prohibitions": [
+    "Excessive request rates, high-volume scanning, denial of service, and disruptive testing",
+    "Touching another user's data, or altering, deleting, or degrading production data or service",
+    "Withdrawals or retention of anything obtained through a vulnerability",
+    "Social engineering",
+    "Testing Steam or Valve services or other third-party payment, hosting, CDN, analytics, support, email, or social systems",
+    "Further testing of a flaw when it could affect another user or their data"
+  ],
+  "local_pilot_defaults": {
+    "allowed_actions": ["authenticate", "read", "reason"],
+    "allowed_methods": ["GET", "HEAD", "POST"],
+    "max_requests": 120,
+    "max_requests_per_second": "0.5",
+    "max_request_burst": 1,
+    "max_concurrency": 2,
+    "max_model_cost_usd": "0.25",
+    "allow_mutations": false
+  }
+}

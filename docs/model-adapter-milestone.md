@@ -43,9 +43,11 @@ not a provider-enforced hard cap. Production use needs an external data
 handling policy, provider-side key spend limits, usage reconciliation, model
 selection evaluation, and an isolated controller egress path.
 
-No paid RouterHub request was made. Note0 requires per-engagement spend caps
-but provides no numeric allowance for a live smoke in this milestone. The
-focused tests use a local HTTP mock plus PostgreSQL and cover a settled
+One paid synthetic RouterHub request has now been made through a distinct,
+one-call pilot with a $0.001 local cap. It returned a valid `defer` label and
+settled $0.00021120; it did not inspect a live target or join the local
+planning lane. See [RouterHub synthetic provider pilot](routerhub-live-pilot.md).
+The focused adapter tests use a local HTTP mock plus PostgreSQL and cover a settled
 suggestion, duplicate suppression, unsupported or evidence-free proposal
 rejection with charged usage, missing usage quarantine, output overage
 quarantine, malformed HTTP response handling, and a mismatched reported model:

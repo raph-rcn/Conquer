@@ -21,11 +21,16 @@ import time
 from typing import Mapping
 
 from .auth_discovery import AuthPlan, ObservedProtectedObject, derive_observed_objects
+from .anonymous_bootstrap import require_bootstrap_ticket, validate_redacted_bootstrap_artifact
 from .authz_worker import build_observed_read_ticket
-from .contracts import EngagementPolicy
+from .authz_verifier import build_observed_read_verifier_ticket
+from .contracts import CandidateStatus, EngagementPolicy
 from .coordination import Lease
 from .egress_proxy import ScopedEgressProxy
 from .form_login import FormLoginRecipe
+from .html_discovery import (
+    ApprovedReadRoute, RouteTier, derived_read_ticket, html_seed,
+)
 from .isolated_form_contract import (
     form_recipe_record, require_form_discovery_mission,
 )
@@ -33,6 +38,7 @@ from .mapping import CapturedExchange as MappedExchange
 from .policy import PolicyBlocked, PolicyEnforcer
 from .secure_artifacts import SecureArtifactStore
 from .storage import PostgresStore
+from .verifier_followup import ProofReadyCandidate
 
 
 _CAPABILITY = re.compile(r"[A-Za-z0-9_-]{43}\Z")
@@ -41,6 +47,18 @@ _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 
 class LeaseRpcDenied(RuntimeError):
     """The request is not admitted under a current canonical lease."""
+
+
+@dataclass(frozen=True, slots=True)
+class HtmlSourceRef:
+    source_ticket_id: str
+    source_artifact_id: str
+    tier: RouteTier
+
+    def __post_init__(self) -> None:
+        if (not self.source_ticket_id or _DIGEST.fullmatch(self.source_artifact_id) is None
+                or not isinstance(self.tier, RouteTier)):
+            raise ValueError("HTML source reference is malformed")
 
 
 @dataclass(slots=True)
@@ -55,6 +73,7 @@ class _Session:
     form_recipe: FormLoginRecipe | None
     descriptor: ObservedProtectedObject | None
     capability_digest: str = field(repr=False)
+    owner_auth: tuple[str, str, str] | None = field(default=None, repr=False)
     grants: dict[str, tuple[str, str, str, str]] = field(default_factory=dict, repr=False)
     uploaded: dict[str, int] = field(default_factory=dict, repr=False)
     lock: RLock = field(default_factory=RLock, repr=False)
@@ -72,9 +91,10 @@ class LeaseRpcAuthority:
         login_url: str, identity_url: str, auth_mode: str = "bearer_json",
         form_recipe: FormLoginRecipe | None = None,
         descriptor: ObservedProtectedObject | None = None,
+        html_source: HtmlSourceRef | None = None,
     ) -> str:
         mission = lease.ticket.mission
-        if (mode not in {"authenticated_discovery", "observed_read"}
+        if (mode not in {"authenticated_discovery", "observed_read", "html_resource_capture"}
                 or not password or not tenant or mission.persona not in self.policy.allowed_personas
                 or auth_mode not in {"bearer_json", "cookie_form"}):
             raise LeaseRpcDenied("Worker context is not explicitly supported")
@@ -95,10 +115,17 @@ class LeaseRpcAuthority:
             raise LeaseRpcDenied("Observed read requires an accepted descriptor")
         if mode == "authenticated_discovery" and descriptor is not None:
             raise LeaseRpcDenied("Discovery cannot receive a read descriptor")
+        if mode == "html_resource_capture" and descriptor is not None:
+            raise LeaseRpcDenied("HTML capture cannot receive a read descriptor")
+        if mode != "html_resource_capture" and html_source is not None:
+            raise LeaseRpcDenied("Only HTML capture can receive an HTML source")
         if self.store.current_lease_id(mission.ticket_id, mission) != lease.lease_id:
             raise LeaseRpcDenied("Worker context requires the current canonical lease")
         if descriptor is not None:
             self._assert_descriptor(lease, descriptor, password, tenant, login_url, identity_url)
+        if mode == "html_resource_capture":
+            self._assert_html_source(lease, html_source, password, tenant,
+                                     login_url, identity_url)
         token = secrets.token_urlsafe(32)
         session = _Session(
             lease, mode, password, tenant, login_url, identity_url, auth_mode,
@@ -109,6 +136,132 @@ class LeaseRpcAuthority:
                 raise LeaseRpcDenied("Lease context is already registered")
             self._sessions[lease.lease_id] = session
         return token
+
+    def register_verifier(
+        self, lease: Lease, *, plan: AuthPlan,
+        descriptor: ObservedProtectedObject, candidate: ProofReadyCandidate,
+    ) -> str:
+        """Give a current verifier lease two transient persona contexts.
+
+        The container gets neither a credential file nor the artifact key.
+        Its output is only capture refs; PostgreSQL decides proof on the host.
+        """
+
+        mission = lease.ticket.mission
+        assigned = None
+        cursor = None
+        for _page_index in range(16):
+            page = self.store.list_candidates_ready_for_verification(
+                after_candidate_id=cursor, limit=256,
+            )
+            assigned = next((row for row in page
+                             if row.candidate_id == candidate.candidate_id), None)
+            if assigned is not None or len(page) < 256:
+                break
+            cursor = page[-1].candidate_id
+        if (plan.mode != "bearer_json"
+                or assigned is None
+                or assigned.assigned_verifier_ticket_id != mission.ticket_id
+                or assigned.assigned_verifier_worker_id != lease.owner
+                or assigned.hunter_ticket_id != candidate.hunter_ticket_id
+                or candidate.hunter_ticket_id not in mission.prerequisites
+                or self.store.candidate_status(candidate.candidate_id)
+                    is not CandidateStatus.NEEDS_VERIFICATION
+                or self.store.current_lease_id(mission.ticket_id, mission) != lease.lease_id):
+            raise LeaseRpcDenied("Verifier context lacks a current candidate and lease")
+        try:
+            if (candidate.hunter_ticket_id != build_observed_read_ticket(
+                    self.policy, plan, descriptor,
+                ).id
+                    or build_observed_read_verifier_ticket(
+                    self.policy, plan, descriptor, candidate, mission.ticket_id,
+                ).mission != mission
+                    or descriptor not in derive_observed_objects(
+                        self.store, self.artifacts.get, descriptor.source_ticket_ids,
+                        owner_persona=descriptor.owner_persona,
+                        owner_tenant=descriptor.owner_tenant,
+                        attacker_persona=descriptor.attacker_persona,
+                        attacker_tenant=descriptor.attacker_tenant,
+                        policy=self.policy,
+                    )):
+                raise LeaseRpcDenied("Verifier route differs from accepted discovery")
+            owner_password = plan.password_for_persona(descriptor.owner_persona)
+            peer_password = plan.password_for_persona(descriptor.attacker_persona)
+        except (ValueError, KeyError, PolicyBlocked) as exc:
+            raise LeaseRpcDenied("Verifier auth or observed route cannot be rederived") from exc
+        if not owner_password or not peer_password:
+            raise LeaseRpcDenied("Verifier lacks two controller credentials")
+        token = secrets.token_urlsafe(32)
+        session = _Session(
+            lease, "observed_read_verifier", peer_password,
+            descriptor.attacker_tenant, plan.login_url, plan.identity_url,
+            "bearer_json", None, descriptor,
+            hashlib.sha256(token.encode()).hexdigest(),
+            (descriptor.owner_persona, descriptor.owner_tenant, owner_password),
+        )
+        with self._lock:
+            if lease.lease_id in self._sessions:
+                raise LeaseRpcDenied("Verifier lease context is already registered")
+            self._sessions[lease.lease_id] = session
+        return token
+
+    def register_anonymous(self, lease: Lease) -> str:
+        """Mint a no-credential capability for one canonical public GET seed."""
+
+        mission = lease.ticket.mission
+        try:
+            require_bootstrap_ticket(self.policy, lease.ticket)
+        except (ValueError, PolicyBlocked) as exc:
+            raise LeaseRpcDenied("Anonymous bootstrap ticket differs from policy") from exc
+        if self.store.current_lease_id(mission.ticket_id, mission) != lease.lease_id:
+            raise LeaseRpcDenied("Anonymous bootstrap requires the current canonical lease")
+        token = secrets.token_urlsafe(32)
+        session = _Session(
+            lease, "anonymous_bootstrap", "", "", "", "", "none", None, None,
+            hashlib.sha256(token.encode()).hexdigest(),
+        )
+        with self._lock:
+            if lease.lease_id in self._sessions:
+                raise LeaseRpcDenied("Lease context is already registered")
+            self._sessions[lease.lease_id] = session
+        return token
+
+    def _assert_html_source(
+        self, lease: Lease, source: HtmlSourceRef | None,
+        password: str, tenant: str, login_url: str, identity_url: str,
+    ) -> None:
+        mission = lease.ticket.mission
+        plan = AuthPlan(
+            login_url=login_url, identity_url=identity_url,
+            tenant_by_persona={mission.persona: tenant},
+            password_for_persona=lambda _persona: password,
+        )
+        durable = self.store.route_validation_admission(mission.ticket_id)
+        try:
+            if source is None:
+                if durable is not None or html_seed(
+                    self.policy, plan, mission.persona, mission.target_url,
+                ) != lease.ticket:
+                    raise LeaseRpcDenied("HTML seed differs from the canonical admission")
+                return
+            if (durable is None or durable["ticket"] != lease.ticket
+                    or durable["source_ticket_id"] != source.source_ticket_id
+                    or durable["source_artifact_id"] != source.source_artifact_id
+                    or durable["tier"] != source.tier.value):
+                raise LeaseRpcDenied("HTML route source differs from durable admission")
+            reason = ("Validate JS-inferred route" if source.tier is RouteTier.INFERRED_JS
+                      else "Validate HTML-advertised route")
+            expected, candidate = derived_read_ticket(
+                self.store, self.artifacts.get, self.policy, plan,
+                ApprovedReadRoute(source.source_ticket_id, source.source_artifact_id,
+                                  mission.target_url, reason),
+            )
+            if candidate.tier is not source.tier or expected != lease.ticket:
+                raise LeaseRpcDenied("HTML route differs from accepted raw capture")
+        except (ValueError, PolicyBlocked) as exc:
+            if isinstance(exc, LeaseRpcDenied):
+                raise
+            raise LeaseRpcDenied("HTML route cannot be rederived from accepted evidence") from exc
 
     def _assert_descriptor(
         self, lease: Lease, descriptor: ObservedProtectedObject,
@@ -186,13 +339,15 @@ class LeaseRpcAuthority:
         if operation == "context":
             if payload:
                 raise LeaseRpcDenied("Context request takes no payload")
-            auth = {
-                "persona": mission.persona, "tenant": session.tenant,
-                "password": session.password, "login_url": session.login_url,
-                "identity_url": session.identity_url, "mode": session.auth_mode,
-            }
-            if session.form_recipe is not None:
-                auth["form_recipe"] = form_recipe_record(session.form_recipe)
+            auth = None
+            if session.mode != "anonymous_bootstrap":
+                auth = {
+                    "persona": mission.persona, "tenant": session.tenant,
+                    "password": session.password, "login_url": session.login_url,
+                    "identity_url": session.identity_url, "mode": session.auth_mode,
+                }
+                if session.form_recipe is not None:
+                    auth["form_recipe"] = form_recipe_record(session.form_recipe)
             return {
                 "policy": self.policy.to_record(),
                 "ticket": {
@@ -210,6 +365,12 @@ class LeaseRpcAuthority:
                 "descriptor": (
                     {**asdict(session.descriptor), "protected_value": ""}
                     if session.descriptor else None
+                ),
+                "owner_auth": (
+                    {"persona": session.owner_auth[0],
+                     "tenant": session.owner_auth[1],
+                     "password": session.owner_auth[2]}
+                    if session.owner_auth else None
                 ),
             }
         if operation == "reserve":
@@ -243,6 +404,8 @@ class LeaseRpcAuthority:
             session.grants[key] = (grant, method, url, action)
             return {"grant": grant, "new": True}
         if operation == "artifact_put":
+            if session.mode == "anonymous_bootstrap":
+                raise LeaseRpcDenied("Anonymous bootstrap cannot upload raw artifacts")
             if set(payload) != {"body_b64"} or not isinstance(payload["body_b64"], str):
                 raise LeaseRpcDenied("Bounded artifact bytes are required")
             raw = base64.b64decode(payload["body_b64"], validate=True)
@@ -257,6 +420,8 @@ class LeaseRpcAuthority:
             session.uploaded[digest] = len(raw)
             return {"sha256": digest}
         if operation == "artifact_assert":
+            if session.mode == "anonymous_bootstrap":
+                raise LeaseRpcDenied("Anonymous bootstrap cannot assert raw artifacts")
             if set(payload) != {"sha256", "byte_count", "content_type", "redacted"}:
                 raise LeaseRpcDenied("Artifact assertion fields disagree")
             digest = payload["sha256"]
@@ -266,10 +431,29 @@ class LeaseRpcAuthority:
                     or payload["redacted"] is not False):
                 raise LeaseRpcDenied("Artifact was not produced by this lease")
             return {"accepted": True}
+        if operation == "bootstrap_redacted_put":
+            if (session.mode != "anonymous_bootstrap" or session.uploaded
+                    or set(payload) != {"body_b64"}
+                    or not isinstance(payload.get("body_b64"), str)):
+                raise LeaseRpcDenied("One redacted anonymous artifact is required")
+            try:
+                raw = base64.b64decode(payload["body_b64"], validate=True)
+                validate_redacted_bootstrap_artifact(raw, self.policy)
+            except (ValueError, PolicyBlocked) as exc:
+                raise LeaseRpcDenied("Anonymous artifact is not redacted metadata") from exc
+            digest = self.artifacts.put(raw)
+            self.store.record_artifact(
+                digest, len(raw), "application/json",
+                str((self.artifacts.objects / digest).absolute()), True,
+                producer_lease=lease,
+            )
+            session.uploaded[digest] = len(raw)
+            return {"sha256": digest}
         if operation == "artifact_get_parent":
             digest = payload.get("sha256")
             descriptor = session.descriptor
-            if (set(payload) != {"sha256"} or descriptor is None
+            if (set(payload) != {"sha256"} or session.mode != "observed_read"
+                    or descriptor is None
                     or digest != descriptor.owner_candidate_ref):
                 raise LeaseRpcDenied("Parent artifact is not admitted to this read")
             self._assert_parent_accepted(session, digest)
@@ -282,6 +466,8 @@ class LeaseRpcAuthority:
                 raise LeaseRpcDenied("Depth query differs from current ticket")
             return {"depth": self.store.ticket_ancestor_depth(mission.ticket_id)}
         if operation == "workflow_record":
+            if session.mode == "anonymous_bootstrap":
+                raise LeaseRpcDenied("Anonymous bootstrap has no raw workflow capture")
             if set(payload) != {"capture"} or not isinstance(payload["capture"], dict):
                 raise LeaseRpcDenied("Workflow capture is malformed")
             record = dict(payload["capture"])
@@ -334,19 +520,24 @@ def _handler_type(authority: LeaseRpcAuthority) -> type[BaseHTTPRequestHandler]:
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(raw)))
-            self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(raw)
-            self.close_connection = True
 
     return Handler
 
 
 class LeaseRpcServer:
-    def __init__(self, authority: LeaseRpcAuthority) -> None:
-        self.server = ThreadingHTTPServer(("0.0.0.0", 8082), _handler_type(authority))
+    def __init__(self, authority: LeaseRpcAuthority, *, host: str = "0.0.0.0",
+                 port: int = 8082) -> None:
+        if host not in {"0.0.0.0", "127.0.0.1"} or not 0 <= port <= 65535:
+            raise ValueError("lease RPC bind address or port is invalid")
+        self.server = ThreadingHTTPServer((host, port), _handler_type(authority))
         self.server.daemon_threads = True
         self.thread = Thread(target=self.server.serve_forever, daemon=True)
+
+    @property
+    def server_port(self) -> int:
+        return self.server.server_port
 
     def __enter__(self) -> LeaseRpcServer:
         self.thread.start()

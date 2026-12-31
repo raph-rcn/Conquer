@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "engagement_id": "replace-with-new-bootstrap-id",
+  "origin": "https://www.example.invalid",
+  "pinned_ips": ["replace-with-every-reviewed-exact-dns-answer"],
+  "starts_at": "2030-01-01T10:00:00+00:00",
+  "ends_at": "2030-01-01T10:10:00+00:00",
+  "max_requests_per_second": 0.5,
+  "researcher_marker": "replace-with-required-marker",
+  "program_brief": {
+    "source_url": "https://bugcrowd.com/engagements/skinclub-public",
+    "sha256": "5ccf303e737c73e78327af24c7b9d95bfc7fe6d0def9db3b8974809c64d1519f"
+  }
+}

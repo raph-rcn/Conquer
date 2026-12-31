@@ -13,7 +13,7 @@ import ipaddress
 import re
 from threading import RLock
 from typing import Callable, Mapping
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from .contracts import MissionTicket
 from .egress_proxy import ScopedEgressProxy
@@ -47,6 +47,7 @@ _PROXY_REJECTIONS = frozenset({
     b"GET_BODY_NOT_ALLOWED", b"OPAQUE_CONNECT_DISABLED",
     b"GRANT_REQUIRED", b"INVALID_GRANT", b"GRANT_EXPIRED",
     b"GRANT_SCOPE_MISMATCH", b"GRANT_EXHAUSTED", b"GRANT_INACTIVE",
+    b"REQUIRED_HEADER_MISSING",
     b"DUPLICATE_GRANT_HEADER", b"MALFORMED_GRANT_HEADER", b"EXPECT_NOT_SUPPORTED",
 })
 
@@ -125,6 +126,7 @@ class ProxiedHttpExecutor:
         self.timeout = timeout
         self.max_response_bytes = max_response_bytes
         self.auth_guard = auth_guard
+        self._capture_scoped_redirect = False
         self._proxy_host = parsed.hostname
         self._proxy_port = parsed.port
         self._requests = 0
@@ -158,11 +160,13 @@ class ProxiedHttpExecutor:
         permitted = ticket.request_allowlist or (("GET", ticket.target_url),)
         if (method, url) not in permitted:
             raise PolicyBlocked("Request is not permitted by ticket")
-        if method not in {"GET", "HEAD", "OPTIONS"} and not self.policy.policy.allow_mutations:
+        if (method not in {"GET", "HEAD", "OPTIONS"}
+                and not self.policy.policy.allow_mutations
+                and not self.policy.authentication_post_allowed(ticket, method, url, action)):
             raise PolicyBlocked("HTTP mutation is not authorized")
         if method in {"GET", "HEAD"} and body:
             raise PolicyBlocked("GET and HEAD requests cannot carry a body")
-        request_headers = _checked_headers(headers)
+        request_headers = _checked_headers(self.policy.bind_required_headers(headers))
         if self.auth_guard is None:
             _check_bound_auth(ticket.engagement_id, ticket.persona, request_headers)
         else:
@@ -227,12 +231,27 @@ class ProxiedHttpExecutor:
                 raise ProxyTransportError("Incomplete proxy response body")
             if len(response_body) > self.max_response_bytes:
                 raise ProxyTransportError("Proxy response exceeded capture limit")
-            if response.status in range(300, 400):
-                raise ProxyBlocked("Redirect requires a separate admitted request")
             if response_body in _PROXY_REJECTIONS:
                 if response.status in {400, 403, 405, 413, 429}:
                     raise ProxyBlocked(response_body.decode("ascii"))
                 raise ProxyTransportError(response_body.decode("ascii"))
+            if response.status in range(300, 400):
+                # The relay never follows a redirect and blocks off-scope
+                # Locations. Only the canonical anonymous seed may retain the
+                # bounded response metadata without a second request.
+                from .anonymous_bootstrap import bootstrap_seed
+
+                try:
+                    canonical_bootstrap = bootstrap_seed(self.policy.policy).mission
+                except (ValueError, PolicyBlocked):
+                    canonical_bootstrap = None
+                locations = [value for name, value in response_headers
+                             if name.lower() == "location"]
+                if (not self._capture_scoped_redirect or ticket != canonical_bootstrap
+                        or len(locations) > 1):
+                    raise ProxyBlocked("Redirect requires a separate admitted request")
+                if locations:
+                    self.policy.check_url(urljoin(url, locations[0]))
             captured = CapturedExchange(
                 method=method,
                 url=url,

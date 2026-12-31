@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import StrEnum
 import math
+import re
 from typing import Any
 from uuid import uuid4
 
@@ -57,6 +58,10 @@ class EngagementPolicy:
     allowed_origins: tuple[str, ...]
     allowed_personas: tuple[str, ...]
     allowed_actions: tuple[str, ...]
+    allowed_methods: tuple[str, ...] = ("GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE")
+    required_request_headers: tuple[tuple[str, str], ...] = ()
+    authentication_urls: tuple[str, ...] = ()
+    engagement_contract_sha256: str | None = None
     excluded_path_prefixes: tuple[str, ...] = ()
     allowed_ip_networks: tuple[str, ...] = ()
     starts_at: datetime | None = None
@@ -74,6 +79,32 @@ class EngagementPolicy:
     def __post_init__(self) -> None:
         if not self.allowed_origins or not self.allowed_personas or not self.allowed_actions:
             raise ValueError("An engagement needs explicit origins, personas, and actions")
+        if (not self.allowed_methods or len(set(self.allowed_methods)) != len(self.allowed_methods)
+                or any(method not in {"GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"}
+                       for method in self.allowed_methods)):
+            raise ValueError("Engagement methods must be explicit standard HTTP methods")
+        if (len(set(self.authentication_urls)) != len(self.authentication_urls)
+                or any(not isinstance(url, str) or not url.startswith(("http://", "https://"))
+                       for url in self.authentication_urls)):
+            raise ValueError("Authentication URLs must be explicit absolute URLs")
+        if any(not isinstance(name, str) or not isinstance(value, str)
+               for name, value in self.required_request_headers):
+            raise ValueError("Required request headers must be strings")
+        header_names = [name.lower() for name, _value in self.required_request_headers]
+        if (len(header_names) > 4 or len(set(header_names)) != len(header_names)
+                or any(not re.fullmatch(r"X-[A-Za-z0-9-]{1,63}", name)
+                       or name.lower().startswith(("x-swarm-", "x-forwarded-", "x-original-", "x-rewrite-"))
+                       or any(marker in name.lower() for marker in ("key", "token", "secret", "auth", "cookie"))
+                       or not 1 <= len(value) <= 128
+                       or any(not 32 <= ord(char) <= 126 for char in value)
+                       for name, value in self.required_request_headers)):
+            raise ValueError("Required request headers must be bounded non-secret X- markers")
+        if (self.engagement_contract_sha256 is not None
+                and (not isinstance(self.engagement_contract_sha256, str)
+                     or len(self.engagement_contract_sha256) != 64
+                     or any(char not in "0123456789abcdef"
+                            for char in self.engagement_contract_sha256))):
+            raise ValueError("Live engagement contract digest must be SHA-256")
         if (
             self.max_requests < 1 or self.max_concurrency < 1
             or not math.isfinite(self.max_model_cost_usd) or self.max_model_cost_usd < 0

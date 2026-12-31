@@ -27,7 +27,9 @@ from .auth_discovery import AuthPlan, ObservedProtectedObject
 from .contracts import Candidate
 from .coordination import DynamicCoordinator, HelpRequest, Lease, RunSummary, WorkerResult, WorkerVerdict
 from .form_login import FormLoginRecipe
-from .isolated_rpc_controller import LeaseRpcAuthority
+from .html_discovery import RouteTier
+from .isolated_rpc_controller import HtmlSourceRef, LeaseRpcAuthority
+from .verifier_followup import ProofReadyCandidate
 from .storage import PostgresStore, StoredTicket, _mission_from_record
 
 
@@ -462,16 +464,26 @@ class RpcTicketModes:
     """
 
     def __init__(self, discovery_seeds: tuple[str, ...],
-                 read_descriptors: Mapping[str, ObservedProtectedObject] | None = None) -> None:
-        if not discovery_seeds and not read_descriptors:
+                 read_descriptors: Mapping[str, ObservedProtectedObject] | None = None,
+                 *, html_seed_ids: tuple[str, ...] = (),
+                 anonymous_seed_ids: tuple[str, ...] = ()) -> None:
+        if not discovery_seeds and not read_descriptors and not html_seed_ids and not anonymous_seed_ids:
             raise IsolationUnavailable("At least one controller-owned handler mode is required")
-        if any(not isinstance(item, str) or not item for item in discovery_seeds):
-            raise IsolationUnavailable("Discovery ticket IDs must be explicit")
+        all_seeds = (*discovery_seeds, *html_seed_ids, *anonymous_seed_ids)
+        if (any(not isinstance(item, str) or not item
+                for item in all_seeds)
+                or len(set(all_seeds)) != len(all_seeds)):
+            raise IsolationUnavailable("Controller-owned seed modes must be distinct")
         self._lock = RLock()
         self._modes = {ticket_id: "authenticated_discovery" for ticket_id in discovery_seeds}
+        self._modes.update({ticket_id: "html_resource_capture" for ticket_id in html_seed_ids})
+        self._modes.update({ticket_id: "anonymous_bootstrap" for ticket_id in anonymous_seed_ids})
         self._descriptors: dict[str, ObservedProtectedObject] = {}
+        self._verifier_candidates: dict[str, ProofReadyCandidate] = {}
+        self._html_sources: dict[str, HtmlSourceRef] = {}
         self._proposers: dict[str, str] = {}
         self._admission_cursor = 0
+        self._html_cursor = 0
         for ticket_id, descriptor in (read_descriptors or {}).items():
             self.admit_read(ticket_id, descriptor)
 
@@ -488,6 +500,35 @@ class RpcTicketModes:
             self._modes[ticket_id] = "observed_read"
             self._descriptors[ticket_id] = descriptor
 
+    def admit_verifier(
+        self, ticket_id: str, descriptor: ObservedProtectedObject,
+        candidate: ProofReadyCandidate,
+    ) -> None:
+        if (not isinstance(ticket_id, str) or not ticket_id
+                or not isinstance(descriptor, ObservedProtectedObject)
+                or not candidate.candidate_id):
+            raise IsolationUnavailable("Verifier mode needs a bound admitted candidate")
+        with self._lock:
+            previous = self._modes.get(ticket_id)
+            if previous not in {None, "observed_read_verifier"}:
+                raise IsolationUnavailable("Verifier mode conflicts with another handler")
+            if (previous is not None
+                    and (self._descriptors[ticket_id] != descriptor
+                         or self._verifier_candidates[ticket_id].candidate_id
+                            != candidate.candidate_id)):
+                raise IsolationUnavailable("Verifier candidate cannot change after admission")
+            self._modes[ticket_id] = "observed_read_verifier"
+            self._descriptors[ticket_id] = descriptor
+            self._verifier_candidates[ticket_id] = candidate
+
+    def verifier_candidate_for(self, ticket_id: str) -> ProofReadyCandidate:
+        with self._lock:
+            candidate = self._verifier_candidates.get(ticket_id)
+            mode = self._modes.get(ticket_id)
+        if mode != "observed_read_verifier" or candidate is None:
+            raise IsolationUnavailable("Verifier ticket lacks a controller-bound candidate")
+        return candidate
+
     def mode_for(self, ticket_id: str) -> str:
         with self._lock:
             mode = self._modes.get(ticket_id)
@@ -495,13 +536,24 @@ class RpcTicketModes:
             raise IsolationUnavailable("Ticket has no controller-owned isolated worker mode")
         return mode
 
+    def anonymous_only(self) -> bool:
+        with self._lock:
+            return bool(self._modes) and set(self._modes.values()) == {"anonymous_bootstrap"}
+
     def descriptor_for(self, ticket_id: str) -> ObservedProtectedObject | None:
         mode = self.mode_for(ticket_id)
         with self._lock:
             descriptor = self._descriptors.get(ticket_id)
-        if mode == "observed_read" and descriptor is None:
+        if mode in {"observed_read", "observed_read_verifier"} and descriptor is None:
             raise IsolationUnavailable("Read ticket lacks a controller-owned descriptor")
         return descriptor
+
+    def html_source_for(self, ticket_id: str) -> HtmlSourceRef | None:
+        mode = self.mode_for(ticket_id)
+        if mode != "html_resource_capture":
+            return None
+        with self._lock:
+            return self._html_sources.get(ticket_id)
 
     def recover_children(self, edges: tuple[dict, ...] | list[dict]) -> None:
         with self._lock:
@@ -524,8 +576,34 @@ class RpcTicketModes:
                 cursor = self._admission_cursor
             page = store.admission_edges(after_event_id=cursor, limit=256)
             if not page:
-                return
+                break
             self.recover_children(page)
+            if len(page) < 256:
+                break
+        with self._lock:
+            if "html_resource_capture" not in self._modes.values():
+                return
+        while True:
+            with self._lock:
+                cursor = self._html_cursor
+            page = store.route_validation_admissions(after_event_id=cursor, limit=256)
+            if not page:
+                return
+            with self._lock:
+                for record in page:
+                    source = record["source_ticket_id"]
+                    child = record["ticket_id"]
+                    if self._modes.get(source) != "html_resource_capture":
+                        raise IsolationUnavailable("HTML route lacks a recovered HTML source mode")
+                    if self._modes.get(child) not in {None, "html_resource_capture"}:
+                        raise IsolationUnavailable("HTML route conflicts with another handler mode")
+                    ref = HtmlSourceRef(source, record["source_artifact_id"],
+                                        RouteTier(record["tier"]))
+                    if child in self._html_sources and self._html_sources[child] != ref:
+                        raise IsolationUnavailable("HTML route source changed after admission")
+                    self._modes[child] = "html_resource_capture"
+                    self._html_sources[child] = ref
+                    self._html_cursor = record["event_id"]
             if len(page) < 256:
                 return
 
@@ -534,7 +612,7 @@ class RpcTicketModes:
         mode = self.mode_for(lease.ticket.id)
         children = {child.id for child in result.new_tickets}
         if children and mode != "authenticated_discovery":
-            raise IsolationUnavailable("Observed-read worker proposed discovery children")
+            raise IsolationUnavailable("Only authenticated discovery can propose worker children")
         if not children:
             return
         self.recover_from_store(store)
@@ -575,7 +653,14 @@ async def _bounded_communicate(
             # raw stderr, which can contain secrets or target response text.
             match = re.search(rb"(?:^|\n)ISOLATED_RPC_JOB_FAILURE ([A-Za-z_][A-Za-z0-9_]{0,79})\r?(?:\n|$)", stderr)
             kind = match.group(1).decode("ascii") if match else "unknown"
-            raise IsolationUnavailable(f"RPC container worker exited without a valid result ({kind})")
+            category = re.search(
+                rb"(?:^|\n)ISOLATED_RPC_FAILURE_CATEGORY ([a-z][a-z0-9_]{0,79})\r?(?:\n|$)",
+                stderr,
+            )
+            code = ":" + category.group(1).decode("ascii") if category else ""
+            raise IsolationUnavailable(
+                f"RPC container worker exited without a valid result ({kind}{code})"
+            )
         return stdout, returncode
     finally:
         for task in tasks:
@@ -585,12 +670,12 @@ async def _bounded_communicate(
 
 @dataclass(frozen=True, slots=True)
 class DockerComposeRpcLeaseWorker:
-    """Launch one real authenticated worker via pinned Compose and lease RPC."""
+    """Launch one real typed worker via pinned Compose and lease RPC."""
 
     store: PostgresStore
     boundary: DockerComposeBoundary
     authority: LeaseRpcAuthority
-    plan: AuthPlan
+    plan: AuthPlan | None
     modes: RpcTicketModes
 
     def __post_init__(self) -> None:
@@ -602,11 +687,14 @@ class DockerComposeRpcLeaseWorker:
                 or self.authority.store is not self.store
                 or self.authority.policy.engagement_id != self.store.engagement_id
                 or not self.authority.proxy.requires_grant
-                or not isinstance(self.plan, AuthPlan)
-                or self.plan.mode not in {"bearer_json", "cookie_form"}
-                or (self.plan.mode == "cookie_form"
-                    and type(self.plan.form_recipe) is not FormLoginRecipe)
-                or (self.plan.mode == "bearer_json" and self.plan.form_recipe is not None)):
+                or (self.plan is None and not self.modes.anonymous_only())
+                or (self.plan is not None and (
+                    not isinstance(self.plan, AuthPlan)
+                    or self.modes.anonymous_only()
+                    or self.plan.mode not in {"bearer_json", "cookie_form"}
+                    or (self.plan.mode == "cookie_form"
+                        and type(self.plan.form_recipe) is not FormLoginRecipe)
+                    or (self.plan.mode == "bearer_json" and self.plan.form_recipe is not None)))):
             raise IsolationUnavailable("RPC adapter requires one strict canonical controller authority")
 
     async def execute(self, lease: Lease) -> WorkerResult:
@@ -618,9 +706,10 @@ class DockerComposeRpcLeaseWorker:
         except IsolationUnavailable:
             self.modes.recover_from_store(self.store)
             mode = self.modes.mode_for(lease.ticket.id)
-        if self.plan.mode == "cookie_form" and mode != "authenticated_discovery":
+        if self.plan is not None and self.plan.mode == "cookie_form" and mode != "authenticated_discovery":
             raise IsolationUnavailable("Form RPC adapter supports authenticated discovery only")
         descriptor = self.modes.descriptor_for(lease.ticket.id)
+        html_source = self.modes.html_source_for(lease.ticket.id)
         if self.store.current_lease_id(lease.ticket.id, mission) != lease.lease_id:
             raise IsolationUnavailable("Container launch requires the current canonical lease")
         _image, render = await asyncio.to_thread(
@@ -628,20 +717,35 @@ class DockerComposeRpcLeaseWorker:
         )
         if self.store.current_lease_id(lease.ticket.id, mission) != lease.lease_id:
             raise IsolationUnavailable("Lease expired while verifying the RPC container boundary")
-        persona = mission.persona
-        try:
-            password = self.plan.password_for_persona(persona)
-            tenant = self.plan.tenant_by_persona[persona]
-        except (KeyError, ValueError) as exc:
-            raise IsolationUnavailable("Canonical persona has no controller-owned auth context") from exc
         # Keep registration synchronous: asyncio cannot cancel halfway through
         # minting a capability and leave an untracked live session behind.
-        token = self.authority.register(
-            lease, mode=mode, password=password, tenant=tenant,
-            login_url=self.plan.login_url, identity_url=self.plan.identity_url,
-            auth_mode=self.plan.mode, form_recipe=self.plan.form_recipe,
-            descriptor=descriptor,
-        )
+        if mode == "anonymous_bootstrap":
+            if self.plan is not None:
+                raise IsolationUnavailable("Anonymous bootstrap cannot receive an authentication plan")
+            token = self.authority.register_anonymous(lease)
+        else:
+            if self.plan is None:
+                raise IsolationUnavailable("Authenticated worker lacks a controller auth plan")
+            persona = mission.persona
+            try:
+                password = self.plan.password_for_persona(persona)
+                tenant = self.plan.tenant_by_persona[persona]
+            except (KeyError, ValueError) as exc:
+                raise IsolationUnavailable("Canonical persona has no controller-owned auth context") from exc
+            if mode == "observed_read_verifier":
+                if descriptor is None:
+                    raise IsolationUnavailable("Verifier lacks a selected read descriptor")
+                token = self.authority.register_verifier(
+                    lease, plan=self.plan, descriptor=descriptor,
+                    candidate=self.modes.verifier_candidate_for(lease.ticket.id),
+                )
+            else:
+                token = self.authority.register(
+                    lease, mode=mode, password=password, tenant=tenant,
+                    login_url=self.plan.login_url, identity_url=self.plan.identity_url,
+                    auth_mode=self.plan.mode, form_recipe=self.plan.form_recipe,
+                    descriptor=descriptor, html_source=html_source,
+                )
         name = "swarm-rpc-lease-" + hashlib.sha256(lease.lease_id.encode()).hexdigest()[:20]
         canonical = json.dumps(mission.to_record(), sort_keys=True,
                                separators=(",", ":")).encode()

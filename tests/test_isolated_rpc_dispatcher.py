@@ -30,9 +30,13 @@ from swarm_harness.isolated_coordination import (
 )
 import swarm_harness.isolated_coordination as isolation
 import swarm_harness.isolated_rpc_dispatcher as dispatcher
+import swarm_harness.isolated_rpc_worker as rpc_worker
 from swarm_harness.isolated_rpc_dispatcher_lab import _dispatch_lease, _publish_private_file
 from swarm_harness.isolated_rpc_controller import LeaseRpcAuthority
-from swarm_harness.isolated_rpc_worker import WorkerRpcError
+from swarm_harness.isolated_rpc_worker import LeaseRpcClient, WorkerRpcError
+from swarm_harness.isolated_verifier_controller import (
+    IsolatedObservedJsonPathController, IsolatedObservedReadVerifier,
+)
 from swarm_harness.heldout_target import ExportBehavior, HeldoutCase
 from swarm_harness.storage import PostgresStore, StoredTicket
 
@@ -50,6 +54,81 @@ def _lease() -> Lease:
     ticket = StoredTicket.from_mission(mission)
     return Lease(ticket, "lease-1", "controller", 1, time.monotonic() + 30,
                  mission.idempotency_key)
+
+
+def test_lease_rpc_reuses_one_connection_and_resets_before_bridge_idle_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connections: list[object] = []
+
+    class Response:
+        status = 200
+
+        def read(self, _limit: int) -> bytes:
+            return b'{"result":{}}'
+
+    class Connection:
+        def __init__(self, _host: str, _port: int, *, timeout: int) -> None:
+            assert timeout == 20
+            self.open = False
+            self.opens = 0
+            self.closes = 0
+            connections.append(self)
+
+        def request(self, *_args: object, **_kwargs: object) -> None:
+            if not self.open:
+                self.open = True
+                self.opens += 1
+
+        def getresponse(self) -> Response:
+            return Response()
+
+        def close(self) -> None:
+            self.open = False
+            self.closes += 1
+
+    monkeypatch.setattr(rpc_worker.http.client, "HTTPConnection", Connection)
+    client = LeaseRpcClient("ticket", "lease", "A" * 43)
+    # Cover every operation used by discovery, read, verifier and anonymous
+    # workers when the per-lease transport allowlist changes.
+    for operation in (
+        "context", "reserve", "artifact_put", "artifact_assert",
+        "artifact_get_parent", "ancestor_depth", "workflow_record",
+        "negative_proof", "bootstrap_redacted_put",
+    ):
+        assert client.call(operation) == {}
+    connection = connections[0]
+    assert len(connections) == 1 and connection.opens == 1
+    client._last_success_at = time.monotonic() - 21
+    assert client.call("context") == {}
+    assert connection.opens == 2 and connection.closes == 1
+    client.close()
+    assert connection.closes == 2
+
+
+def test_lease_rpc_timeout_fails_without_replaying_operation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts = 0
+
+    class TimeoutConnection:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            pass
+
+        def request(self, *_args: object, **_kwargs: object) -> None:
+            nonlocal attempts
+            attempts += 1
+            raise TimeoutError("synthetic transport stall")
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(rpc_worker.http.client, "HTTPConnection", TimeoutConnection)
+    client = LeaseRpcClient("ticket", "lease", "A" * 43)
+    with pytest.raises(WorkerRpcError) as caught:
+        client.call("artifact_put", {"body_b64": ""})
+    assert caught.value.code == "rpc_timeout_artifact_put"
+    assert attempts == 1
 
 
 def test_private_job_publication_is_atomic_and_mode_0600(
@@ -109,6 +188,24 @@ def _adapter(tmp_path: Path, lease: Lease) -> DockerComposeRpcLeaseWorker:
         store, DockerComposeBoundary(compose, "rpcadapter"), authority, plan,
         RpcTicketModes((lease.ticket.id,)),
     )
+
+
+def test_observed_proof_has_no_unpinned_or_host_verifier_fallback(tmp_path: Path) -> None:
+    adapter = _adapter(tmp_path, _lease())
+    contract = ProtectedAccessExpectation("synthetic owner-only contract")
+    controller = IsolatedObservedJsonPathController(
+        adapter.store, adapter.authority.policy, adapter.plan,
+        object(), lambda _digest: "unused", contract, object(),
+        "owner", "tenant-one", "peer", "tenant-two",
+    )
+    with pytest.raises(IsolationUnavailable, match="pinned Bearer RPC"):
+        asyncio.run(controller.run(("source",)))
+    adjudicator = IsolatedObservedReadVerifier(
+        adapter.authority.policy, adapter.plan, {}, adapter.store,
+        object(), lambda _digest: "unused", contract, None,
+    )
+    with pytest.raises(IsolationUnavailable, match="pinned RPC capture worker"):
+        adjudicator.registration()
 
 
 def _config() -> dict:
@@ -422,7 +519,8 @@ def test_dispatcher_rejects_context_mismatch_before_real_worker(
     context = {"ticket": {"mission": mission}, "lease_id": "lease-1",
                "mode": "authenticated_discovery"}
     monkeypatch.setattr(dispatcher, "LeaseRpcClient",
-                        lambda *_args: SimpleNamespace(call=lambda _operation: context))
+                        lambda *_args: SimpleNamespace(call=lambda _operation: context,
+                                                       close=lambda: None))
     monkeypatch.setattr(dispatcher, "execute_job",
                         lambda ticket_id, lease_id, _capability: {
                             "ticket_id": ticket_id, "lease_id": lease_id,
@@ -745,8 +843,8 @@ def test_real_per_lease_discovery_to_observed_read_and_independent_verification(
         assert outcome["mode_counts"]["observed_read"] >= 1
         assert outcome["observed_descriptors"] >= 1
         assert "CANDIDATE" in outcome["read_verdicts"]
-        assert outcome["verified_candidates"] == expected_verified, outcome
-        assert outcome["rejected_proofs"] == expected_rejected, outcome
+        assert outcome["verified_candidates"] == expected_verified, json.dumps(outcome, sort_keys=True)
+        assert outcome["rejected_proofs"] == expected_rejected, json.dumps(outcome, sort_keys=True)
         assert 0 < outcome["requests_reserved"] <= outcome["request_cap"]
         assert index == sum(outcome["mode_counts"].values())
         assert all(account.password not in logs + "".join(outputs)

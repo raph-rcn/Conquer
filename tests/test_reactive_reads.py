@@ -89,6 +89,7 @@ def _planner(store: _Store, register_read):
         engagement_id=store.engagement_id, allowed_origins=(BASE,),
         allowed_personas=("owner", "peer"),
         allowed_actions=("authenticate", "read"),
+        authentication_urls=(BASE + "/session",),
         allowed_ip_networks=("127.0.0.1/32",), max_requests=80,
     )
     plan = AuthPlan(

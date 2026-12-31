@@ -48,7 +48,7 @@ services:
       ISOLATED_DATABASE_URL: postgresql://isolated_heldout:local_disposable_fixture_only@postgres:5432/isolated_heldout
       ISOLATED_ACCESS_PATH: /run/controller/access.json
       ISOLATED_ARTIFACT_KEY_PATH: /run/controller/artifact.key
-      ISOLATED_REQUEST_CAP: ${ISOLATED_REQUEST_CAP:-80}
+      ISOLATED_REQUEST_CAP: ${ISOLATED_REQUEST_CAP:-120}
     networks:
       target_net: {}
       worker_net:

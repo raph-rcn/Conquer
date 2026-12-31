@@ -14,6 +14,8 @@ from datetime import datetime
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import http.client
+import ipaddress
+import inspect
 import json
 from pathlib import Path
 import re
@@ -24,10 +26,13 @@ from typing import Callable, Iterator, Mapping
 from urllib.parse import urlsplit
 
 from .auth_discovery import AuthPlan, AuthenticatedLinkDiscoveryWorker, ObservedProtectedObject
+from .anonymous_bootstrap import AnonymousBootstrapWorker, require_bootstrap_ticket
 from .authz_worker import ObservedReadWorker
+from .isolated_read_verifier import IsolatedReadVerifierCapture, verifier_logical_tickets
 from .brokered_http import ExecutorFactory
 from .contracts import EngagementPolicy, MissionTicket
 from .coordination import Lease, WorkerResult
+from .html_discovery import AuthenticatedResourceCaptureWorker
 from .isolated_form_contract import (
     form_recipe_from_record, require_form_discovery_mission,
 )
@@ -48,6 +53,12 @@ _BOUNDARY_CHECKED: set[str] = set()
 class WorkerRpcError(RuntimeError):
     """The controller RPC rejected or failed to acknowledge an operation."""
 
+    def __init__(self, message: str, *, code: str = "worker_rpc_failure") -> None:
+        super().__init__(message)
+        if re.fullmatch(r"[a-z][a-z0-9_]{0,79}", code) is None:
+            raise ValueError("worker error category is invalid")
+        self.code = code
+
 
 class LeaseRpcClient:
     def __init__(self, ticket_id: str, lease_id: str, capability: str,
@@ -56,8 +67,25 @@ class LeaseRpcClient:
             raise WorkerRpcError("A canonical ticket and lease capability are required")
         self.ticket_id, self.lease_id, self.capability = ticket_id, lease_id, capability
         self.host, self.port = host, port
+        # A lease runs operations serially over one controller connection.
+        # Opening a new Docker host-gateway TCP connection for every artifact
+        # intermittently stalled before the host RPC server could accept it.
+        self._connection = http.client.HTTPConnection(host, port, timeout=20)
+        self._call_lock = Lock()
+        self._last_success_at: float | None = None
+
+    def close(self) -> None:
+        with self._call_lock:
+            self._connection.close()
+            self._last_success_at = None
 
     def call(self, operation: str, payload: dict | None = None) -> dict:
+        if operation not in {
+            "context", "reserve", "artifact_put", "artifact_assert",
+            "artifact_get_parent", "ancestor_depth", "workflow_record", "negative_proof",
+            "bootstrap_redacted_put",
+        }:
+            raise WorkerRpcError("Unknown controller RPC operation", code="rpc_unknown_operation")
         request = json.dumps({
             "ticket_id": self.ticket_id, "lease_id": self.lease_id,
             "operation": operation, "payload": payload or {},
@@ -65,24 +93,39 @@ class LeaseRpcClient:
         if len(request) > 4 * 1024 * 1024:
             raise WorkerRpcError("RPC request exceeded its byte limit")
         # The disposable bridge has a longer deadline than this RPC client.
-        connection = http.client.HTTPConnection(self.host, self.port, timeout=20)
-        try:
-            connection.request("POST", "/rpc", body=request, headers={
-                "Content-Type": "application/json", "Content-Length": str(len(request)),
-                "X-Swarm-Lease-Capability": self.capability,
-            })
-            response = connection.getresponse()
-            raw = response.read(4 * 1024 * 1024 + 1)
-            if response.status != 200 or len(raw) > 4 * 1024 * 1024:
-                raise WorkerRpcError("Controller RPC did not authorize the operation")
-            value = json.loads(raw)
-            if not isinstance(value, dict) or set(value) != {"result"} or not isinstance(value["result"], dict):
-                raise WorkerRpcError("Controller RPC returned a malformed response")
-            return value["result"]
-        except (OSError, ValueError, UnicodeDecodeError) as exc:
-            raise WorkerRpcError("Controller RPC is unavailable or malformed") from exc
-        finally:
-            connection.close()
+        with self._call_lock:
+            # The bridge closes quiet sockets after 25 seconds. Start a fresh
+            # connection before that idle deadline, not after a failed write.
+            if (self._last_success_at is not None
+                    and time.monotonic() - self._last_success_at >= 20):
+                self._connection.close()
+                self._last_success_at = None
+            try:
+                self._connection.request("POST", "/rpc", body=request, headers={
+                    "Content-Type": "application/json", "Content-Length": str(len(request)),
+                    "X-Swarm-Lease-Capability": self.capability,
+                })
+                response = self._connection.getresponse()
+                raw = response.read(4 * 1024 * 1024 + 1)
+                if response.status != 200 or len(raw) > 4 * 1024 * 1024:
+                    raise WorkerRpcError("Controller RPC did not authorize the operation",
+                                         code="rpc_denied_" + operation)
+                value = json.loads(raw)
+                if not isinstance(value, dict) or set(value) != {"result"} or not isinstance(value["result"], dict):
+                    raise WorkerRpcError("Controller RPC returned a malformed response",
+                                         code="rpc_malformed_" + operation)
+                self._last_success_at = time.monotonic()
+                return value["result"]
+            except (OSError, ValueError, UnicodeDecodeError) as exc:
+                cause = "timeout" if isinstance(exc, TimeoutError) else "transport"
+                self._connection.close()
+                self._last_success_at = None
+                raise WorkerRpcError("Controller RPC is unavailable or malformed",
+                                     code=f"rpc_{cause}_{operation}") from exc
+            except WorkerRpcError:
+                self._connection.close()
+                self._last_success_at = None
+                raise
 
 
 class RemoteEvidenceStore:
@@ -119,8 +162,10 @@ class RemoteEvidenceStore:
 class RemoteWorkerStore:
     """Duck-typed store for discovery/read workers with exact request intent."""
 
-    def __init__(self, rpc: LeaseRpcClient) -> None:
+    def __init__(self, rpc: LeaseRpcClient,
+                 logical_ticket_ids: frozenset[str] = frozenset()) -> None:
         self.rpc = rpc
+        self.logical_ticket_ids = logical_ticket_ids
         self._thread = local()
 
     @contextmanager
@@ -139,7 +184,8 @@ class RemoteWorkerStore:
 
     def reserve_requests(self, lease: Lease, count: int, reservation_key: str) -> bool:
         intent = getattr(self._thread, "intent", None)
-        if count != 1 or intent is None or intent[0] != lease.ticket.id:
+        if (count != 1 or intent is None
+                or intent[0] not in {lease.ticket.id, *self.logical_ticket_ids}):
             raise WorkerRpcError("Request reservation lacks a matching exact intent")
         _, method, url, action = intent
         reply = self.rpc.call("reserve", {
@@ -197,9 +243,11 @@ class ReservedRelayExecutor:
         self, policy: PolicyEnforcer, rpc_store: RemoteWorkerStore,
         reserve_request: Callable[[MissionTicket, str, str, str], None],
         auth_guard: Callable[[MissionTicket, Mapping[str, str], str], None],
+        *, capture_scoped_redirect: bool = False,
     ) -> None:
         self.policy, self.rpc_store = policy, rpc_store
         self.reserve_request, self.auth_guard = reserve_request, auth_guard
+        self.capture_scoped_redirect = capture_scoped_redirect
 
     def request(self, ticket: MissionTicket, *, method: str, url: str, action: str,
                 headers: Mapping[str, str] | None = None, body: bytes = b""):
@@ -210,7 +258,9 @@ class ReservedRelayExecutor:
             raise PolicyBlocked("Request is not permitted by ticket")
         if action not in ticket.permitted_actions:
             raise PolicyBlocked("Action is not permitted by ticket")
-        if method not in {"GET", "HEAD", "OPTIONS"} and not self.policy.policy.allow_mutations:
+        if (method not in {"GET", "HEAD", "OPTIONS"}
+                and not self.policy.policy.allow_mutations
+                and not self.policy.authentication_post_allowed(ticket, method, url, action)):
             raise PolicyBlocked("Mutation is not authorized")
         with self.rpc_store.request_intent(ticket, method, url, action):
             self.reserve_request(ticket, method, url, action)
@@ -223,6 +273,7 @@ class ReservedRelayExecutor:
             reserve_request=lambda *_args: None,
             auth_guard=self.auth_guard,
             timeout=20,
+            capture_scoped_redirect=self.capture_scoped_redirect,
         ).request(ticket, method=method, url=url, action=action, headers=headers, body=body)
 
 
@@ -258,12 +309,18 @@ def _assert_worker_boundary(policy: EngagementPolicy, mission: MissionTicket) ->
                 raise WorkerRpcError("Worker reached target without the relay")
         except OSError:
             pass
+        target_host = urlsplit(mission.target_url).hostname or ""
         try:
-            socket.getaddrinfo(urlsplit(mission.target_url).hostname, 80)
-        except OSError:
-            pass
-        else:
-            raise WorkerRpcError("Worker resolved a target outside its relay network")
+            ipaddress.ip_address(target_host)
+        except ValueError:
+            try:
+                socket.getaddrinfo(target_host, 80)
+            except OSError:
+                pass
+            else:
+                raise WorkerRpcError("Worker resolved a target outside its relay network")
+        # A literal IP always resolves locally. The direct socket check above
+        # is the meaningful isolation probe for that case.
         try:
             socket.getaddrinfo("postgres", 5432)
         except OSError:
@@ -276,6 +333,13 @@ def _assert_worker_boundary(policy: EngagementPolicy, mission: MissionTicket) ->
 
 def execute_job(ticket_id: str, lease_id: str, capability: str) -> dict:
     rpc = LeaseRpcClient(ticket_id, lease_id, capability)
+    try:
+        return _execute_job(rpc, ticket_id, lease_id)
+    finally:
+        rpc.close()
+
+
+def _execute_job(rpc: LeaseRpcClient, ticket_id: str, lease_id: str) -> dict:
     context = rpc.call("context")
     try:
         policy = _policy_from_record(context["policy"])
@@ -291,29 +355,60 @@ def execute_job(ticket_id: str, lease_id: str, capability: str) -> dict:
         )
         auth = context["auth"]
         mode = context["mode"]
-        base_fields = {"persona", "tenant", "password", "login_url", "identity_url", "mode"}
-        if (not isinstance(auth, dict) or auth.get("persona") != mission.persona
-                or not all(isinstance(auth.get(name), str) and auth[name]
-                           for name in base_fields)):
-            raise ValueError("persona secret differs from ticket")
-        if auth["mode"] == "cookie_form":
-            if mode != "authenticated_discovery" or set(auth) != base_fields | {"form_recipe"}:
-                raise ValueError("form context mode or fields disagree")
-            recipe = form_recipe_from_record(auth["form_recipe"])
-            plan = require_form_discovery_mission(
-                policy, ticket, login_url=auth["login_url"],
-                identity_url=auth["identity_url"], tenant=auth["tenant"],
-                password=auth["password"], recipe=recipe,
-            )
-        elif auth["mode"] == "bearer_json" and set(auth) == base_fields:
-            plan = AuthPlan(
-                login_url=auth["login_url"], identity_url=auth["identity_url"],
-                tenant_by_persona={mission.persona: auth["tenant"]},
-                password_for_persona=lambda persona: auth["password"] if persona == mission.persona else "",
-                mode="bearer_json",
-            )
+        plan = None
+        if mode == "anonymous_bootstrap":
+            if auth is not None or context.get("descriptor") is not None:
+                raise ValueError("anonymous bootstrap cannot receive auth or read context")
+            require_bootstrap_ticket(policy, ticket)
         else:
-            raise ValueError("isolated worker auth mode or context fields disagree")
+            base_fields = {"persona", "tenant", "password", "login_url", "identity_url", "mode"}
+            if (not isinstance(auth, dict) or auth.get("persona") != mission.persona
+                    or not all(isinstance(auth.get(name), str) and auth[name]
+                               for name in base_fields)):
+                raise ValueError("persona secret differs from ticket")
+            if auth["mode"] == "cookie_form":
+                if mode != "authenticated_discovery" or set(auth) != base_fields | {"form_recipe"}:
+                    raise ValueError("form context mode or fields disagree")
+                recipe = form_recipe_from_record(auth["form_recipe"])
+                plan = require_form_discovery_mission(
+                    policy, ticket, login_url=auth["login_url"],
+                    identity_url=auth["identity_url"], tenant=auth["tenant"],
+                    password=auth["password"], recipe=recipe,
+                )
+            elif auth["mode"] == "bearer_json" and set(auth) == base_fields:
+                plan = AuthPlan(
+                    login_url=auth["login_url"], identity_url=auth["identity_url"],
+                    tenant_by_persona={mission.persona: auth["tenant"]},
+                    password_for_persona=lambda persona: auth["password"] if persona == mission.persona else "",
+                    mode="bearer_json",
+                )
+            else:
+                raise ValueError("isolated worker auth mode or context fields disagree")
+            owner_auth = context.get("owner_auth")
+            if mode == "observed_read_verifier":
+                if (auth["mode"] != "bearer_json"
+                        or not isinstance(owner_auth, dict)
+                        or set(owner_auth) != {"persona", "tenant", "password"}
+                        or not all(isinstance(value, str) and value
+                                   for value in owner_auth.values())
+                        or owner_auth["persona"] == auth["persona"]
+                        or owner_auth["tenant"] == auth["tenant"]):
+                    raise ValueError("isolated verifier needs two distinct controller personas")
+                passwords = {
+                    auth["persona"]: auth["password"],
+                    owner_auth["persona"]: owner_auth["password"],
+                }
+                plan = AuthPlan(
+                    login_url=auth["login_url"], identity_url=auth["identity_url"],
+                    tenant_by_persona={
+                        auth["persona"]: auth["tenant"],
+                        owner_auth["persona"]: owner_auth["tenant"],
+                    },
+                    password_for_persona=lambda persona: passwords[persona],
+                    mode="bearer_json",
+                )
+            elif owner_auth is not None:
+                raise ValueError("non-verifier worker received another persona secret")
         lease = Lease(
             ticket, lease_id, context["owner"], context["attempt"],
             time.monotonic() + context["remaining_seconds"], mission.idempotency_key,
@@ -326,11 +421,47 @@ def execute_job(ticket_id: str, lease_id: str, capability: str) -> dict:
                 return ReservedRelayExecutor(enforcer, store, reserve, guard)
             return factory
 
-        if mode == "authenticated_discovery":
+        if mode == "anonymous_bootstrap":
+            enforcer = PolicyEnforcer(policy)
+
+            def anonymous_guard(_ticket: MissionTicket, headers: Mapping[str, str], _url: str) -> None:
+                if any(name.lower() in {"authorization", "cookie", "proxy-authorization"}
+                       for name in headers):
+                    raise PolicyBlocked("Anonymous bootstrap cannot send credentials")
+
+            def executor_for(_lease: Lease):
+                def reserve(_ticket: MissionTicket, method: str, url: str, action: str) -> None:
+                    key = f"anonymous-bootstrap:{lease.lease_id}:{method}:{url}:{action}"
+                    store.reserve_requests(lease, 1, key)
+                return ReservedRelayExecutor(
+                    enforcer, store, reserve, anonymous_guard,
+                    capture_scoped_redirect=True,
+                )
+
+            def put_redacted(raw: bytes) -> str:
+                reply = rpc.call("bootstrap_redacted_put", {
+                    "body_b64": base64.b64encode(raw).decode(),
+                })
+                digest = reply.get("sha256")
+                if not isinstance(digest, str) or _DIGEST.fullmatch(digest) is None:
+                    raise WorkerRpcError("Controller did not accept redacted bootstrap evidence")
+                return digest
+
+            worker = AnonymousBootstrapWorker(policy, executor_for, put_redacted)
+        elif mode == "authenticated_discovery":
+            assert plan is not None
             worker = AuthenticatedLinkDiscoveryWorker(
                 policy, plan, artifacts, store, executor_for_lease=factory_for,
             )
+        elif mode == "html_resource_capture":
+            assert plan is not None
+            if auth["mode"] != "bearer_json" or context.get("descriptor") is not None:
+                raise WorkerRpcError("HTML capture requires exact Bearer read context")
+            worker = AuthenticatedResourceCaptureWorker(
+                policy, plan, artifacts, store, executor_for_lease=factory_for,
+            )
         elif mode == "observed_read":
+            assert plan is not None
             descriptor_raw = context["descriptor"]
             descriptor_raw["source_ticket_ids"] = tuple(descriptor_raw["source_ticket_ids"])
             descriptor = ObservedProtectedObject(**descriptor_raw)
@@ -338,12 +469,29 @@ def execute_job(ticket_id: str, lease_id: str, capability: str) -> dict:
                 policy, plan, descriptor, artifacts,
                 lambda digest: str(artifacts.objects / digest), store, factory_for,
             )
+        elif mode == "observed_read_verifier":
+            assert plan is not None
+            descriptor_raw = context["descriptor"]
+            descriptor_raw["source_ticket_ids"] = tuple(descriptor_raw["source_ticket_ids"])
+            descriptor = ObservedProtectedObject(**descriptor_raw)
+            logical = verifier_logical_tickets(mission, descriptor, plan)
+            store = RemoteWorkerStore(
+                rpc, frozenset(ticket.ticket_id for ticket in logical),
+            )
+            worker = IsolatedReadVerifierCapture(
+                policy, plan, descriptor, artifacts, store, factory_for,
+            )
         else:
             raise WorkerRpcError("Unknown container worker mode")
-        result = asyncio.run(worker.execute(lease))
+        execution = worker.execute(lease)
+        result = asyncio.run(execution) if inspect.isawaitable(execution) else execution
         return _wire_result(result, lease_id)
     except (KeyError, TypeError, ValueError, PolicyBlocked) as exc:
-        raise WorkerRpcError("Controller context is invalid") from exc
+        cause = ("policy" if isinstance(exc, PolicyBlocked) else
+                 "key" if isinstance(exc, KeyError) else
+                 "type" if isinstance(exc, TypeError) else "value")
+        raise WorkerRpcError("Controller context is invalid",
+                             code="context_" + cause) from exc
 
 
 class _WorkerHandler(BaseHTTPRequestHandler):

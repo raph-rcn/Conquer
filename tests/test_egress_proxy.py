@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.client
+from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import shutil
@@ -305,6 +306,51 @@ class EgressProxyTests(unittest.TestCase):
                     proxy.issue_grant(admitted, expires_at=datetime(2026, 1, 1))
                 token = proxy.issue_grant(admitted, expires_at=datetime.now(timezone.utc) + timedelta(minutes=5))
                 self.assertEqual(len(token), 43)
+
+    def test_read_only_auth_post_requires_exact_grant_and_program_marker(self) -> None:
+        with local_server() as (target, base):
+            login = base + "/login"
+            admitted = replace(
+                ticket_for(base), target_url=login,
+                permitted_actions=("authenticate", "read"),
+                request_allowlist=(("POST", login), ("GET", base + "/ok")),
+            )
+            policy = policy_for(
+                base, allowed_actions=("authenticate", "read"),
+                allowed_methods=("GET", "POST"),
+                authentication_urls=(login,),
+                required_request_headers=(("X-Bug-Bounty", "SyntheticPilot"),),
+                allow_mutations=False,
+            )
+            limits = EgressLimits(
+                allowed_methods=("GET", "POST"), requests_per_second=100, burst=10,
+            )
+            with start_egress_proxy(
+                policy, limits, strict_grants=True,
+                ticket_admission=lambda ticket: ticket == admitted,
+            ) as proxy:
+                token = proxy.issue_grant(
+                    admitted, expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+                    max_requests=1, operation=("POST", login),
+                )
+                missing, body, _ = proxy_request(
+                    proxy.url, "POST", login, body=b"owned-account-login",
+                    headers={GRANT_HEADER: token},
+                )
+                self.assertEqual((missing, body), (403, b"REQUIRED_HEADER_MISSING"))
+                self.assertEqual(target.posted, [])  # type: ignore[attr-defined]
+                accepted, body, _ = proxy_request(
+                    proxy.url, "POST", login, body=b"owned-account-login",
+                    headers={GRANT_HEADER: token, "X-Bug-Bounty": "SyntheticPilot"},
+                )
+                self.assertEqual((accepted, body), (200, b"owned-account-login"))
+                self.assertEqual(proxy.request_count, 1)
+                self.assertEqual(target.posted, [b"owned-account-login"])  # type: ignore[attr-defined]
+                with self.assertRaisesRegex(PolicyBlocked, "Ticket mutation is outside read-only policy"):
+                    proxy.issue_grant(
+                        replace(admitted, request_allowlist=(("POST", base + "/other"),)),
+                        expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+                    )
 
     def test_strict_grant_scope_budget_and_upstream_stripping(self) -> None:
         with local_server() as (target, base):

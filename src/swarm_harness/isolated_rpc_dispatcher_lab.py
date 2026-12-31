@@ -22,20 +22,22 @@ from uuid import uuid4
 
 from .auth_discovery import AuthPlan, ObservedProtectedObject, derive_observed_objects, discovery_seed
 from .authz_assessment import ProtectedAccessExpectation
-from .authz_verifier import ObservedReadVerifier
+from .authz_verifier import build_observed_read_verifier_ticket
 from .authz_worker import build_observed_read_ticket
 from .contracts import EngagementPolicy
 from .coordination import Lease, WorkerResult
 from .egress_proxy import EgressLimits, start_egress_proxy
-from .heldout_runner import _all_ticket_ids, _source_evidence
+from .heldout_runner import _all_ticket_ids
 from .heldout_target import TestAccount
 from .isolated_coordination import IsolationUnavailable, RpcTicketModes, _result_from_wire
 from .isolated_heldout_runtime import BASE, _target_ip
 from .isolated_rpc_controller import LeaseRpcAuthority, LeaseRpcServer
+from .isolated_verifier_controller import IsolatedObservedReadVerifier
+from .observed_json_path import ObservedJsonPathController
 from .isolated_worker_lab import _BridgeServer, _bridge_type
 from .secure_artifacts import SecureArtifactStore
 from .storage import PostgresStore, migrate
-from .verifier_followup import FollowupState, VerifierFollowupController
+from .verifier_followup import FollowupState, VerifierFollowupController, VerifierRegistration
 
 
 def _publish_private_file(path: Path, data: bytes) -> None:
@@ -64,14 +66,22 @@ def _dispatch_lease(
     authority: LeaseRpcAuthority, store: PostgresStore, plan: AuthPlan,
     lease: Lease, output: Path, *, mode: str,
     descriptor: ObservedProtectedObject | None = None, index: int | None = None,
+    candidate=None,
 ) -> WorkerResult:
     persona = lease.ticket.mission.persona
-    token = authority.register(
-        lease, mode=mode, password=plan.password_for_persona(persona),
-        tenant=plan.tenant_by_persona[persona], login_url=plan.login_url,
-        identity_url=plan.identity_url, auth_mode=plan.mode,
-        form_recipe=getattr(plan, "form_recipe", None), descriptor=descriptor,
-    )
+    if mode == "observed_read_verifier":
+        if descriptor is None or candidate is None:
+            raise IsolationUnavailable("Verifier job needs its exact candidate and route")
+        token = authority.register_verifier(
+            lease, plan=plan, descriptor=descriptor, candidate=candidate,
+        )
+    else:
+        token = authority.register(
+            lease, mode=mode, password=plan.password_for_persona(persona),
+            tenant=plan.tenant_by_persona[persona], login_url=plan.login_url,
+            identity_url=plan.identity_url, auth_mode=plan.mode,
+            form_recipe=getattr(plan, "form_recipe", None), descriptor=descriptor,
+        )
     canonical = json.dumps(lease.ticket.mission.to_record(), sort_keys=True,
                            separators=(",", ":")).encode()
     envelope = {
@@ -98,7 +108,8 @@ def _dispatch_lease(
         if store.current_lease_id(lease.ticket.id, lease.ticket.mission) != lease.lease_id:
             raise IsolationUnavailable("Disposable lease expired before result commit")
         result = _result_from_wire(raw, lease)
-        asyncio.run(store.record_result(lease, result))
+        if mode != "observed_read_verifier":
+            asyncio.run(store.record_result(lease, result))
         return result
     finally:
         authority.revoke(lease.lease_id)
@@ -175,7 +186,8 @@ def main() -> int:
             }, sort_keys=True), flush=True)
         else:
             modes = RpcTicketModes(tuple(seed.id for seed in seeds))
-            mode_counts = {"authenticated_discovery": 0, "observed_read": 0}
+            mode_counts = {"authenticated_discovery": 0, "observed_read": 0,
+                           "observed_read_verifier": 0}
             index = 0
             while index < 32:
                 ready = asyncio.run(store.list_ready())
@@ -207,20 +219,23 @@ def main() -> int:
                 raise IsolationUnavailable("Disposable discovery produced no accepted observed route")
             selected_reads: dict[str, ObservedProtectedObject] = {}
             read_results: list[WorkerResult] = []
-            seen_routes: set[tuple[str, str]] = set()
-            for descriptor in descriptors:
-                route = (descriptor.owner_object_id, descriptor.candidate_url)
-                if route in seen_routes:
-                    continue
-                seen_routes.add(route)
+            planner = ObservedJsonPathController(
+                store, policy, plan, artifacts,
+                lambda digest: str(artifacts.objects / digest), None,
+                ProtectedAccessExpectation(**access["protected_access"]),
+                owner_persona="owner", owner_tenant=accounts["owner"].tenant,
+                peer_persona="peer", peer_tenant=accounts["peer"].tenant,
+                max_routes=2,
+            )
+            decisions, admitted_routes, _count = planner.admit_routes(_all_ticket_ids(store))
+            for ticket_id, descriptor in admitted_routes.items():
                 used, total = store.request_usage()
                 read_ticket = build_observed_read_ticket(policy, plan, descriptor)
                 if total - used < read_ticket.mission.request_budget + 10:
                     # Preserve the full read and independent verifier allowance.
                     break
-                store.admit_evidence_derived_ticket(read_ticket, _source_evidence(store, descriptor))
-                modes.admit_read(read_ticket.id, descriptor)
-                read_lease = asyncio.run(store.try_lease(read_ticket.id, "isolated-rpc-hunter", 90))
+                modes.admit_read(ticket_id, descriptor)
+                read_lease = asyncio.run(store.try_lease(ticket_id, "isolated-rpc-hunter", 90))
                 if read_lease is None:
                     raise IsolationUnavailable("Evidence-derived read ticket was not ready")
                 read_result = _dispatch_lease(
@@ -228,24 +243,51 @@ def main() -> int:
                     mode="observed_read", descriptor=descriptor, index=index,
                 )
                 read_results.append(read_result)
-                selected_reads[read_ticket.id] = descriptor
+                selected_reads[ticket_id] = descriptor
                 mode_counts["observed_read"] += 1
                 index += 1
                 if read_result.candidate is not None:
                     break
             if not read_results:
                 raise IsolationUnavailable("No observed read fit the remaining request budget")
-            verifier = ObservedReadVerifier(
+            adjudicator = IsolatedObservedReadVerifier(
                 policy, plan, selected_reads, store, artifacts,
                 lambda digest: str(artifacts.objects / digest),
                 ProtectedAccessExpectation(**access["protected_access"]),
+                None,
+            )
+            verification_index = index
+
+            def execute_verifier(lease, candidate):
+                descriptor = selected_reads[candidate.hunter_ticket_id]
+                capture = _dispatch_lease(
+                    authority, store, plan, lease, output,
+                    mode="observed_read_verifier", descriptor=descriptor,
+                    candidate=candidate, index=verification_index,
+                )
+                adjudicator.finalize_capture(lease, candidate, capture)
+
+            registration = VerifierRegistration(
+                key="observed_read_v1",
+                worker_id="independent-isolated-observed-read-verifier",
+                matches=lambda candidate: candidate.hunter_ticket_id in selected_reads,
+                build_ticket=lambda candidate, ticket_id: build_observed_read_verifier_ticket(
+                    policy, plan, selected_reads[candidate.hunter_ticket_id],
+                    candidate, ticket_id,
+                ),
+                execute=execute_verifier,
+                authorization_basis=ProtectedAccessExpectation(**access["protected_access"]),
             )
             outcomes = asyncio.run(VerifierFollowupController(
-                store, (verifier.registration(),), lease_seconds=90,
+                store, (registration,), lease_seconds=90,
             ).run_ready(limit=1))
+            mode_counts["observed_read_verifier"] = sum(
+                item.verifier_ticket_id is not None for item in outcomes
+            )
             print("ISOLATED_RPC_JOB_RESULT " + json.dumps({
                 "fixture_only": True, "mode_counts": mode_counts,
                 "observed_descriptors": len(descriptors),
+                "admission_decisions": [item.disposition.value for item in decisions],
                 "read_verdicts": [item.verdict.value for item in read_results],
                 "verified_candidates": sum(item.state is FollowupState.VERIFIED for item in outcomes),
                 "rejected_proofs": sum(item.state is FollowupState.REJECTED for item in outcomes),

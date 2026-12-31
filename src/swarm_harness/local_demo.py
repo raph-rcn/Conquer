@@ -26,6 +26,7 @@ from .local_planning_worker import (
     DeterministicLocalProposalProvider, LocalPlanningWorker, make_local_planner_ticket,
 )
 from .model_adapter import SuggestionProvider
+from .model_wallet import BudgetedRouterHubProvider
 from .local_target import start_test_server
 from .persona_sessions import PersonaSessionBroker
 from .policy import PolicyBlocked, PolicyEnforcer
@@ -113,8 +114,17 @@ def _write_private_key(path: Path, key: bytes) -> None:
 def run_local_demo(
     dsn: str, output_dir: str | Path, schema: str | None = None,
     *, proposal_provider: SuggestionProvider | None = None,
+    proposal_provider_factory: Callable[[PostgresStore], SuggestionProvider] | None = None,
+    model_budget_usd: Decimal = Decimal("0"),
 ) -> LocalDemoResult:
     """Use a fresh loopback target and PostgreSQL schema; leave evidence for review."""
+    if (proposal_provider is not None and proposal_provider_factory is not None
+            or not isinstance(model_budget_usd, Decimal)
+            or not model_budget_usd.is_finite()
+            or model_budget_usd < 0 or model_budget_usd > Decimal("3")
+            or model_budget_usd.as_tuple().exponent < -8
+            or (proposal_provider_factory is None) != (model_budget_usd == 0)):
+        raise ValueError("A paid local demo requires one budgeted provider factory and finite cap")
     schema = schema or f"demo_{uuid4().hex}"
     migrate(dsn, schema)
     output = Path(output_dir) / schema
@@ -130,6 +140,7 @@ def run_local_demo(
             allowed_ip_networks=("127.0.0.1/32",),
             max_requests=60,
             max_concurrency=2,
+            max_model_cost_usd=float(model_budget_usd),
             allow_mutations=True,
         )
         artifact_key = os.urandom(32)
@@ -165,10 +176,18 @@ def run_local_demo(
         baseline_mission = make_local_baseline_ticket(policy, base)
         planner_mission = make_local_planner_ticket(policy, base, mapping_mission, baseline_mission)
         store = PostgresStore(dsn, engagement_id, schema, artifact_reader=artifacts.get)
+        selected_provider = (
+            proposal_provider_factory(store) if proposal_provider_factory is not None
+            else proposal_provider or DeterministicLocalProposalProvider()
+        )
+        if model_budget_usd > 0 and not isinstance(selected_provider, BudgetedRouterHubProvider):
+            raise ValueError("Paid local demo provider must use the shared RouterHub wallet")
         store.admit_engagement(policy)
         store.admit_ticket(StoredTicket.from_mission(mapping_mission, replay_safe=False))
         store.admit_ticket(StoredTicket.from_mission(baseline_mission, replay_safe=False))
-        store.admit_ticket(StoredTicket.from_mission(planner_mission, replay_safe=False))
+        store.admit_ticket(StoredTicket.from_mission(
+            planner_mission, replay_safe=False, max_cost_usd=model_budget_usd,
+        ))
 
         def reserve_worker(lease: Lease, _ticket: MissionTicket, _method: str, _url: str, _action: str) -> None:
             store.reserve_requests(lease, 1, str(uuid4()))
@@ -276,7 +295,7 @@ def run_local_demo(
 
         planning_worker = LocalPlanningWorker(
             policy, planner_mission, mapping_mission, baseline_mission,
-            store, artifacts, proposal_provider or DeterministicLocalProposalProvider(),
+            store, artifacts, selected_provider,
             register_hunt, base,
         )
         router.workers[planner_mission.ticket_id] = planning_worker
@@ -305,7 +324,7 @@ def run_local_demo(
             proxy_ref["proxy"] = proxy
             summary = asyncio.run(DynamicCoordinator(
                 store, router, owner="local-controller", max_workers=2,
-                max_spend_usd=Decimal("0"), lease_seconds=20,
+                max_spend_usd=model_budget_usd, lease_seconds=20,
             ).run_until_idle())
             egress_forwarded = proxy.request_count
         if summary.observed != 2 or summary.planned != 1 or summary.candidates != 1:

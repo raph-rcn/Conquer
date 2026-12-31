@@ -15,8 +15,11 @@ from swarm_harness.auth_discovery import AuthPlan, ObservedProtectedObject
 from swarm_harness.authz_worker import build_observed_read_ticket
 from swarm_harness.contracts import EngagementPolicy, MissionTicket
 from swarm_harness.coordination import Lease
+from swarm_harness.html_discovery import (
+    RouteCandidate, RouteTier, _read_ticket, html_seed,
+)
 import swarm_harness.isolated_rpc_controller as rpc_controller
-from swarm_harness.isolated_rpc_controller import LeaseRpcAuthority, LeaseRpcDenied
+from swarm_harness.isolated_rpc_controller import HtmlSourceRef, LeaseRpcAuthority, LeaseRpcDenied
 from swarm_harness.storage import StoredTicket
 
 
@@ -192,3 +195,62 @@ def test_read_descriptor_and_parent_artifact_are_bound_to_accepted_source(
     with pytest.raises(LeaseRpcDenied, match="no longer accepted"):
         authority.dispatch(ticket.id, lease.lease_id, capability,
                            "artifact_get_parent", {"sha256": descriptor.owner_candidate_ref})
+
+
+def test_html_mode_revalidates_exact_durable_source_before_lease_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base = "http://127.0.0.1:8080"
+    policy = EngagementPolicy(
+        engagement_id="html-rpc-source", allowed_origins=(base,),
+        allowed_personas=("owner",), allowed_actions=("authenticate", "read"),
+        allowed_ip_networks=("127.0.0.1/32",), max_requests=20,
+        allow_mutations=True,
+    )
+    plan = AuthPlan(base + "/session", base + "/api/me",
+                    {"owner": "tenant-owner"}, lambda _persona: "synthetic-password")
+    seed = html_seed(policy, plan, "owner", base + "/home")
+    source_id, artifact_id = seed.id, "a" * 64
+    child = _read_ticket(
+        policy, plan, "owner", base + "/api/internal", "html-child", (source_id,),
+        "INFERRED_JS route: Validate JS-inferred route",
+    )
+    lease = Lease(child, "html-child-lease", "controller", 1,
+                  time.monotonic() + 30, child.mission.idempotency_key)
+
+    class Store(_Store):
+        def route_validation_admission(self, _ticket_id):
+            return {
+                "ticket": child, "source_ticket_id": source_id,
+                "source_artifact_id": artifact_id, "tier": "INFERRED_JS",
+            }
+
+    store = Store()
+    store.active = lease.lease_id
+    authority = LeaseRpcAuthority(store, policy, _Proxy(), SimpleNamespace(get=lambda _id: b""))
+    fields = dict(
+        mode="html_resource_capture", password="synthetic-password",
+        tenant="tenant-owner", login_url=plan.login_url,
+        identity_url=plan.identity_url,
+    )
+    with pytest.raises(LeaseRpcDenied, match="canonical admission"):
+        authority.register(lease, **fields)
+    with pytest.raises(LeaseRpcDenied, match="durable admission"):
+        authority.register(
+            lease, html_source=HtmlSourceRef(source_id, "b" * 64, RouteTier.INFERRED_JS),
+            **fields,
+        )
+    source = HtmlSourceRef(source_id, artifact_id, RouteTier.INFERRED_JS)
+    monkeypatch.setattr(rpc_controller, "derived_read_ticket",
+                        lambda *_args, **_kwargs: (_ for _ in ()).throw(ValueError("bad source")))
+    with pytest.raises(LeaseRpcDenied, match="rederived"):
+        authority.register(lease, html_source=source, **fields)
+    candidate = RouteCandidate(
+        child.mission.target_url, RouteTier.INFERRED_JS, source_id, artifact_id,
+        base + "/static/app.js", "owner", "tenant-owner",
+    )
+    monkeypatch.setattr(rpc_controller, "derived_read_ticket",
+                        lambda *_args, **_kwargs: (child, candidate))
+    capability = authority.register(lease, html_source=source, **fields)
+    context = authority.dispatch(child.id, lease.lease_id, capability, "context", {})
+    assert context["mode"] == "html_resource_capture" and context["descriptor"] is None

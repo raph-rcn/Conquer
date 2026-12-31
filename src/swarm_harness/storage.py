@@ -50,7 +50,7 @@ from .cookie_freshness import (
 )
 from .coordination import (FailureDisposition, HelpRequest, Lease, SpecialistRegistration,
                            Worker, WorkerResult, WorkerVerdict)
-from .decision_engine import DecisionState, EvidenceTier, WorkDecision
+from .decision_engine import DecisionState, EvidenceTier, OpportunityKind, WorkDecision
 from .mapping import CapturedExchange as MappedExchange
 from .mapping import PrerequisiteClaim, WorkflowMapper
 from .policy import PolicyBlocked, PolicyEnforcer
@@ -162,10 +162,17 @@ def _policy_from_record(data: dict) -> EngagementPolicy:
         if record.get(key):
             record[key] = datetime.fromisoformat(record[key])
     for key in (
-        "allowed_origins", "allowed_personas", "allowed_actions", "excluded_path_prefixes",
+        "allowed_origins", "allowed_personas", "allowed_actions", "authentication_urls",
+        "excluded_path_prefixes",
         "allowed_ip_networks",
     ):
         record[key] = tuple(record.get(key, ()))
+    if "allowed_methods" in record:
+        record["allowed_methods"] = tuple(record["allowed_methods"])
+    if "required_request_headers" in record:
+        record["required_request_headers"] = tuple(
+            tuple(pair) for pair in record["required_request_headers"]
+        )
     return EngagementPolicy(**record)
 
 
@@ -377,7 +384,10 @@ class PostgresStore:
         enforcer.check_ticket(mission)
         for method, url in mission.request_allowlist:
             enforcer.check_url(url)
-            if method not in {"GET", "HEAD", "OPTIONS"} and not policy.allow_mutations:
+            if (method not in {"GET", "HEAD", "OPTIONS"} and not policy.allow_mutations
+                    and not enforcer.authentication_post_allowed(
+                        mission, method, url, "authenticate",
+                    )):
                 raise ValueError("ticket requests a mutation forbidden by policy")
         if mission.engagement_id != self.engagement_id:
             raise ValueError("ticket belongs to another engagement")
@@ -494,7 +504,9 @@ class PostgresStore:
                 raise ValueError("a typed selected controller decision is required")
             opportunity = decision.opportunity
             if (decision.state is not DecisionState.SELECTED
-                    or opportunity.evidence_tier is not EvidenceTier.OBSERVED
+                    or (opportunity.evidence_tier is not EvidenceTier.OBSERVED
+                        and not (opportunity.evidence_tier is EvidenceTier.INFERRED
+                                 and opportunity.kind is OpportunityKind.ROUTE_VALIDATION))
                     or opportunity.target_url != ticket.mission.target_url
                     or opportunity.persona != ticket.mission.persona
                     or set(opportunity.prerequisite_ids) != set(sources)
@@ -505,7 +517,9 @@ class PostgresStore:
                     or not decision.reason or len(decision.reason) > 200):
                 raise ValueError("selected decision disagrees with observed ticket and source")
             decision_payload = {
-                "strategy": "bounded_observed_v1",
+                "strategy": ("bounded_route_validation_v1"
+                             if opportunity.kind is OpportunityKind.ROUTE_VALIDATION
+                             else "bounded_observed_v1"),
                 "opportunity_id": opportunity.opportunity_id,
                 "kind": opportunity.kind.value,
                 "reason": decision.reason,
@@ -518,6 +532,10 @@ class PostgresStore:
                 },
                 "source_artifact_ids": list(opportunity.source_artifact_ids),
             }
+            if opportunity.kind is OpportunityKind.ROUTE_VALIDATION:
+                # Preserve the old payload for other decision kinds so a
+                # replayed admission remains idempotent across this upgrade.
+                decision_payload["evidence_tier"] = opportunity.evidence_tier.value
         admission_payload = {"source_evidence": source_payload}
         if decision_payload is not None:
             admission_payload["controller_decision"] = decision_payload
@@ -4426,3 +4444,74 @@ class PostgresStore:
             "event_id": row["event_id"], "ticket_id": row["ticket_id"],
             "proposer_ticket_id": row["proposer_ticket_id"],
         } for row in rows)
+
+    @staticmethod
+    def _route_validation_record(row: dict) -> dict:
+        """Reject malformed durable admission metadata before handler recovery."""
+
+        payload = row["admission_payload"]
+        decision = payload.get("controller_decision") if isinstance(payload, dict) else None
+        sources = payload.get("source_evidence") if isinstance(payload, dict) else None
+        if (not isinstance(decision, dict)
+                or decision.get("strategy") != "bounded_route_validation_v1"
+                or decision.get("kind") != "ROUTE_VALIDATION"
+                or decision.get("evidence_tier") not in {"OBSERVED", "INFERRED"}
+                or not isinstance(sources, dict) or len(sources) != 1):
+            raise ValueError("route validation admission metadata is malformed")
+        source_id, refs = next(iter(sources.items()))
+        if (not isinstance(source_id, str) or not source_id
+                or not isinstance(refs, list) or len(refs) != 1
+                or not isinstance(refs[0], str)
+                or re.fullmatch(r"[0-9a-f]{64}", refs[0]) is None
+                or decision.get("source_artifact_ids") != refs):
+            raise ValueError("route validation source evidence is ambiguous")
+        ticket = _stored_from_row(row)
+        tier = "INFERRED_JS" if decision["evidence_tier"] == "INFERRED" else "HTML_ADVERTISED"
+        if (ticket.mission.prerequisites != (source_id,)
+                or not ticket.mission.hypothesis.startswith(tier + " route: ")
+                or ("GET", ticket.mission.target_url) not in ticket.mission.request_allowlist):
+            raise ValueError("route validation mission disagrees with durable decision")
+        return {
+            "event_id": row["event_id"], "ticket_id": ticket.id,
+            "source_ticket_id": source_id, "source_artifact_id": refs[0],
+            "tier": tier, "ticket": ticket,
+        }
+
+    def route_validation_admissions(self, *, after_event_id: int = 0,
+                                    limit: int = 256) -> tuple[dict, ...]:
+        """Page controller-selected exact GET admissions for restart recovery."""
+
+        if (not isinstance(after_event_id, int) or isinstance(after_event_id, bool)
+                or after_event_id < 0 or not isinstance(limit, int)
+                or isinstance(limit, bool) or not 1 <= limit <= 256):
+            raise ValueError("route admission cursor or page limit is invalid")
+        with self._connection() as conn:
+            rows = conn.execute(
+                """SELECT e.event_id,e.payload AS admission_payload,t.*
+                   FROM events e JOIN tickets t ON t.ticket_id=e.ticket_id
+                     AND t.engagement_id=e.engagement_id
+                   WHERE e.engagement_id=%s AND e.event_id>%s
+                     AND e.event_type='TICKET_EVIDENCE_DERIVED'
+                     AND e.payload->'controller_decision'->>'kind'='ROUTE_VALIDATION'
+                   ORDER BY e.event_id LIMIT %s""",
+                (self.engagement_id, after_event_id, limit),
+            ).fetchall()
+        return tuple(self._route_validation_record(row) for row in rows)
+
+    def route_validation_admission(self, ticket_id: str) -> dict | None:
+        if not isinstance(ticket_id, str) or not ticket_id:
+            raise ValueError("route admission needs a ticket ID")
+        with self._connection() as conn:
+            rows = conn.execute(
+                """SELECT e.event_id,e.payload AS admission_payload,t.*
+                   FROM events e JOIN tickets t ON t.ticket_id=e.ticket_id
+                     AND t.engagement_id=e.engagement_id
+                   WHERE e.engagement_id=%s AND e.ticket_id=%s
+                     AND e.event_type='TICKET_EVIDENCE_DERIVED'
+                     AND e.payload->'controller_decision'->>'kind'='ROUTE_VALIDATION'
+                   ORDER BY e.event_id LIMIT 2""",
+                (self.engagement_id, ticket_id),
+            ).fetchall()
+        if len(rows) > 1:
+            raise ValueError("route validation admission is not unique")
+        return self._route_validation_record(rows[0]) if rows else None

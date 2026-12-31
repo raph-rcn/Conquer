@@ -6,6 +6,7 @@ import ipaddress
 import socket
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Mapping
 from urllib.parse import urlsplit
 
 from .contracts import EngagementPolicy, MissionTicket
@@ -68,6 +69,16 @@ class PolicyEnforcer:
             raise PolicyBlocked("Ticket action not authorized")
         if ticket.request_budget > self.policy.max_requests:
             raise PolicyBlocked("Ticket exceeds engagement request budget")
+        operations = ticket.request_allowlist or (("GET", ticket.target_url),)
+        if any(method not in self.policy.allowed_methods for method, _url in operations):
+            raise PolicyBlocked("Ticket method is outside engagement scope")
+        if not self.policy.allow_mutations and any(
+            method not in {"GET", "HEAD", "OPTIONS"}
+            and not (method == "POST" and url in self.policy.authentication_urls
+                     and "authenticate" in ticket.permitted_actions)
+            for method, url in operations
+        ):
+            raise PolicyBlocked("Ticket mutation is outside read-only policy")
         if ticket.persistent_action and not self.policy.allow_mutations:
             raise PolicyBlocked("Persistent mutation not authorized")
         self.check_window(now)
@@ -87,6 +98,32 @@ class PolicyEnforcer:
         if any(path.startswith(prefix) for prefix in self.policy.excluded_path_prefixes):
             raise PolicyBlocked("Path is excluded")
 
+    def bind_required_headers(self, supplied: Mapping[str, str] | None) -> dict[str, str]:
+        """Include exact engagement markers in captured outbound requests."""
+
+        headers = dict(supplied or {})
+        lowered = [name.lower() for name in headers]
+        if len(set(lowered)) != len(lowered):
+            raise PolicyBlocked("Duplicate case-insensitive header names are forbidden")
+        for name, value in self.policy.required_request_headers:
+            existing = next((key for key in headers if key.lower() == name.lower()), None)
+            if existing is not None:
+                if headers[existing] != value:
+                    raise PolicyBlocked("Required engagement header conflicts with the policy")
+            else:
+                headers[name] = value
+        return headers
+
+    def authentication_post_allowed(
+        self, ticket: MissionTicket, method: str, url: str, action: str,
+    ) -> bool:
+        return (
+            method.upper() == "POST" and action == "authenticate"
+            and url in self.policy.authentication_urls
+            and "authenticate" in ticket.permitted_actions
+            and ("POST", url) in ticket.request_allowlist
+        )
+
     def check_request(
         self,
         ticket: MissionTicket,
@@ -101,10 +138,14 @@ class PolicyEnforcer:
         self.check_url(url)
         if action not in ticket.permitted_actions:
             raise PolicyBlocked("Action is not permitted by ticket")
+        if method.upper() not in self.policy.allowed_methods:
+            raise PolicyBlocked("HTTP method is outside engagement scope")
         permitted_requests = ticket.request_allowlist or (("GET", ticket.target_url),)
         if (method.upper(), url) not in permitted_requests:
             raise PolicyBlocked("Request is not permitted by ticket")
-        if method.upper() not in {"GET", "HEAD", "OPTIONS"} and not self.policy.allow_mutations:
+        if (method.upper() not in {"GET", "HEAD", "OPTIONS"}
+                and not self.policy.allow_mutations
+                and not self.authentication_post_allowed(ticket, method, url, action)):
             raise PolicyBlocked("HTTP mutation is not authorized")
         parsed = urlsplit(url)
         hostname = parsed.hostname or ""

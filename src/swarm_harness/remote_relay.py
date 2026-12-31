@@ -32,13 +32,15 @@ class RemoteRelayExecutor(ProxiedHttpExecutor):
         auth_guard: Callable[[MissionTicket, Mapping[str, str], str], None] | None = None,
         timeout: float = 10.0,
         max_response_bytes: int = 1024 * 1024,
+        capture_scoped_redirect: bool = False,
     ) -> None:
         parsed = urlsplit(relay_url)
         if parsed.scheme != "http" or not parsed.hostname or not parsed.port or parsed.path not in {"", "/"}:
             raise ValueError("An explicit HTTP relay host and port are required")
         if _GRANT_TOKEN.fullmatch(grant) is None:
             raise ValueError("A valid ticket grant is required")
-        if not callable(reserve_request) or timeout <= 0 or max_response_bytes < 1:
+        if (not callable(reserve_request) or timeout <= 0 or max_response_bytes < 1
+                or type(capture_scoped_redirect) is not bool):
             raise ValueError("Invalid transport limits or reservation callback")
         self.policy = policy
         self.proxy = None  # The relay lives outside this worker process.
@@ -47,6 +49,7 @@ class RemoteRelayExecutor(ProxiedHttpExecutor):
         self.timeout = timeout
         self.max_response_bytes = max_response_bytes
         self.auth_guard = auth_guard
+        self._capture_scoped_redirect = capture_scoped_redirect
         self._proxy_host = parsed.hostname
         self._proxy_port = parsed.port
         self._requests = 0

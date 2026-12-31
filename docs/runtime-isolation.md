@@ -106,15 +106,22 @@ through a capability bound to the exact canonical lease. The controller
 rechecks that lease on every RPC. The worker tests its own network namespace
 for a default route, direct target socket, target DNS, and database DNS before
 executing any ticket. The Docker test also checks the Compose topology.
+This isolation fixture uses a 120-request cap so both randomized observed
+export routes can be tested before checking the seeded vulnerable effect.
+The separate matched in-process benchmark retains its 80-request cap. If an
+isolation run cannot admit every observed route, its result reports
+`untested_observed_routes` and `overall_state=INCOMPLETE`; a clean result on
+one route cannot stand in for the other.
 
 The implemented lease RPC operations are:
 
 | Operation | Request fields | Controller checks and durable response |
 | --- | --- | --- |
-| `context` | Lease capability, ticket ID, lease ID | Return only the canonical mission, redacted policy, one persona auth recipe, and a descriptor that must exactly rebuild the admitted read ticket and be derived from accepted raw captures. Its protected value is blanked. |
+| `context` | Lease capability, ticket ID, lease ID | Return the canonical mission, redacted policy and mode-specific context. Discovery and read modes receive their current persona auth recipe; isolated verifier mode also receives a second, owner persona credential for that proof lease. Any descriptor must exactly rebuild the admitted read ticket from accepted raw captures; its protected value is blanked. Anonymous bootstrap receives no credential. |
 | `ancestor_depth` | Current ticket ID | Return the authoritative discovery depth. |
 | `reserve` | Idempotency key, method, exact URL, action | Check canonical ticket and policy, charge one durable request before issuing a one-use grant restricted to that operation. Replays cannot reset a spent budget or change the operation. |
 | `artifact_put` and `artifact_assert` | Bounded bytes, then digest and metadata | Encrypt under controller custody and record producing-lease provenance; the worker's storage path is ignored. |
+| `bootstrap_redacted_put` | One bounded base64 metadata artifact | Only anonymous bootstrap may upload once; validate the redacted schema before controller encryption and lease provenance. Raw artifact upload is denied in that mode. |
 | `artifact_get_parent` | Parent digest | Require the selected owner capture in the read descriptor and recheck accepted source-ticket provenance before returning bounded bytes. |
 | `workflow_record` | Captured exchange and digests | Validate the capture and its producing lease in the controller store. |
 | `negative_proof` | Baseline, control, and tested digests | Permit only the observed-read worker and validate producer provenance through the controller store. |
@@ -241,16 +248,18 @@ discovery tickets, one read candidate, one verified effect, and 68 of 80
 requests reserved. It is a seeded synthetic integration proof, not a
 coverage estimate or matched effectiveness measurement.
 
-Repeated local Docker Desktop runs are not yet a reliable acceptance gate.
-Before widening the disposable bridge/client timeout layers, one repeated
-run timed out during brokered login and another observed-read container
-exited without a valid result. A further repeat still ended in a sanitized
-`WorkerRpcError` after discovery. These cases fail closed without a finding.
-The timeout layers now leave the bridge open longer than the worker client,
-and the controller records only a bounded exception class from worker stderr.
-A transport timeout is classified as `INCOMPLETE`, not an authentication
-denial. A successful rerun does not establish repeatability; the RPC failure
-cause and production-grade transport behavior remain open.
+Repeated local Docker Desktop runs exposed intermittent RPC timeouts at
+`context`, `artifact_put`, and `artifact_assert`. Instrumentation showed the
+relay accepted the worker connection, but a new TCP connection to the host
+RPC listener could stall before controller dispatch. The worker now reuses a
+single HTTP/1.1 controller connection per lease, resets it before the bridge
+idle deadline, and closes it explicitly. It does not retry an uncertain RPC
+operation or increase the 20-second timeout. Fifteen repeated real Docker
+HTML runs passed with this change, followed by one run with an accepted
+connection-count assertion. This measures a substantial local improvement;
+the initial Docker Desktop host-gateway connection can still fail, and a
+deployed transport has not been tested. A transport timeout remains
+`INCOMPLETE`, never an authentication denial or a finding.
 
 The worker has no Compose environment, secret, configuration, mount, Docker
 socket, database DSN, or artifact key. Its only network is the isolated

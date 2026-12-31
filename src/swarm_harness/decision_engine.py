@@ -1,8 +1,10 @@
 """Deterministic, explainable selection of evidence-backed active work.
 
-This module chooses which *observed* opportunities deserve bounded tickets.
+This module chooses which observed opportunities deserve bounded tickets.
+The ROUTE_VALIDATION handler is the sole exception: an inferred JS literal
+may receive an exact GET validation ticket, without finding/coverage credit.
 It does not infer a vulnerability from a route, response status, or model text;
-the registered worker and an independent verifier must establish an effect.
+any eventual protected-effect claim still needs an independent verifier.
 The caller still has to check source-artifact provenance in PostgreSQL and
 admit every selected mission through the policy authority.
 """
@@ -27,6 +29,7 @@ class EvidenceTier(StrEnum):
 
 
 class OpportunityKind(StrEnum):
+    ROUTE_VALIDATION = "ROUTE_VALIDATION"
     CROSS_PERSONA_READ = "CROSS_PERSONA_READ"
     WORKFLOW_GATE = "WORKFLOW_GATE"
     INPUT_BOUNDARY = "INPUT_BOUNDARY"
@@ -124,7 +127,7 @@ class DecisionLimits:
         if (not isinstance(self.max_new_tickets, int) or isinstance(self.max_new_tickets, bool)
                 or not 1 <= self.max_new_tickets <= 8
                 or not isinstance(self.request_capacity, int) or isinstance(self.request_capacity, bool)
-                or self.request_capacity < 1
+                or self.request_capacity < 0
                 or not isinstance(self.max_operational_risk, int)
                 or isinstance(self.max_operational_risk, bool)
                 or not 0 <= self.max_operational_risk <= 5):
@@ -132,7 +135,7 @@ class DecisionLimits:
 
 
 class TacticalDecisionEngine:
-    """Select admitted technique families without hiding excluded work.
+    """Select bounded technique families without hiding excluded work.
 
     Sorting is lexicographic: potential impact, reachability and information
     gain descend; operational risk and request cost ascend. The ordering is
@@ -166,7 +169,8 @@ class TacticalDecisionEngine:
         selected = 0
         decisions: list[WorkDecision] = []
         for item in ordered:
-            if item.evidence_tier is EvidenceTier.INFERRED:
+            if (item.evidence_tier is EvidenceTier.INFERRED
+                    and item.kind is not OpportunityKind.ROUTE_VALIDATION):
                 state, reason = DecisionState.INFERRED_ONLY, "route has no observed request/response"
             elif item.potential_impact == 0:
                 state, reason = DecisionState.NO_PROTECTED_EFFECT, "no plausible protected effect"
@@ -176,7 +180,8 @@ class TacticalDecisionEngine:
                 state, reason = DecisionState.ALREADY_ATTEMPTED, "opportunity already attempted"
             elif item.persona not in self.policy.policy.allowed_personas:
                 state, reason = DecisionState.OUT_OF_SCOPE, "persona is outside engagement policy"
-            elif (item.kind in {OpportunityKind.CROSS_PERSONA_READ, OpportunityKind.INPUT_BOUNDARY}
+            elif (item.kind in {OpportunityKind.CROSS_PERSONA_READ, OpportunityKind.INPUT_BOUNDARY,
+                                OpportunityKind.ROUTE_VALIDATION}
                   and not {"authenticate", "read"}.issubset(
                       self.policy.policy.allowed_actions)):
                 state, reason = DecisionState.OUT_OF_SCOPE, "authenticated read is outside engagement policy"

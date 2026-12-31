@@ -126,7 +126,7 @@ def test_isolated_workers_reach_independent_heldout_verification(
         "ISOLATED_TARGET_DIR": str(target_dir),
         "ISOLATED_CONTROLLER_DIR": str(controller_dir),
         "ISOLATED_OUTPUT_DIR": str(output_dir),
-        "ISOLATED_REQUEST_CAP": "80",
+        "ISOLATED_REQUEST_CAP": "120",
     }
     try:
         config = subprocess.run([*command, "config", "--format", "json"],
@@ -158,6 +158,9 @@ def test_isolated_workers_reach_independent_heldout_verification(
         assert record["evaluation_comparable"] is False
         assert record["discovery_state"] == "DRAINED"
         assert record["selected_reads"] >= 1, result.stdout[-4000:]
+        assert record["selected_reads"] == record["observed_descriptors"]
+        assert record["untested_observed_routes"] == 0
+        assert record["overall_state"] == "DRAINED"
         assert record["requests_reserved"] <= record["request_cap"]
         assert record["requests_reserved"] > 0
         assert "ISOLATED_RPC_BOUNDARY relay_only" in result.stdout

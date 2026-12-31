@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 from dataclasses import asdict
 import json
 import os
 from pathlib import Path
 from decimal import Decimal
+import psycopg
 
 from .evaluation import run_local_comparison
 from .heldout_benchmark import run_heldout_approval_suite, run_heldout_suite
@@ -23,6 +25,21 @@ from .dashboard import create_dashboard_server
 from .dashboard_source import PostgresDashboardSource
 from .storage import PostgresStore
 from .storage import migrate
+from .live_engagement import (
+    LiveConfigError, admit_live_engagement, load_live_config, review_live_engagement,
+    run_prepared_engagement,
+)
+from .live_runtime import (
+    provision_local_live_runtime, read_external_artifact_key,
+    validate_pinned_image_reference,
+)
+from .bootstrap_entry import (
+    admit_bootstrap, load_bootstrap_config, review_bootstrap, run_prepared_bootstrap,
+)
+from .policy import PolicyBlocked, PolicyEnforcer
+from .program_brief import BriefGateDenied
+from .secure_artifacts import SecureArtifactStore
+from .isolated_coordination import DockerComposeBoundary, IsolationUnavailable
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -35,12 +52,54 @@ def main(argv: list[str] | None = None) -> int:
     migration = subcommands.add_parser("migrate", help="Apply packaged PostgreSQL migrations")
     migration.add_argument("--database-url", default=os.environ.get("DATABASE_URL"))
     migration.add_argument("--schema", default="public")
+    engagement_init = subcommands.add_parser(
+        "engagement-init", help="Admit an explicit pilot policy without contacting its target",
+    )
+    engagement_init.add_argument("--database-url", default=os.environ.get("DATABASE_URL"))
+    engagement_init.add_argument("--schema", default="public")
+    engagement_init.add_argument("--config", required=True)
+    engagement_init.add_argument("--program-profile", required=True)
+    engagement_run = subcommands.add_parser(
+        "engagement-run", help="Run a reviewed pilot through a local digest-pinned isolated worker",
+    )
+    engagement_run.add_argument("--database-url", default=os.environ.get("DATABASE_URL"))
+    engagement_run.add_argument("--schema", default="public")
+    engagement_run.add_argument("--config", required=True)
+    engagement_run.add_argument("--program-profile", required=True)
+    engagement_run.add_argument("--compose-file", required=True)
+    engagement_run.add_argument("--project", required=True)
+    engagement_run.add_argument("--pinned-image", required=True)
+    engagement_run.add_argument("--artifact-root", required=True)
+    engagement_run.add_argument("--artifact-key-file", required=True)
+    engagement_run.add_argument("--owner", default="local-controller")
+    bootstrap = subcommands.add_parser(
+        "engagement-bootstrap",
+        help="Capture one reviewed anonymous first-party GET through the isolated relay",
+    )
+    bootstrap.add_argument("--database-url", default=os.environ.get("DATABASE_URL"))
+    bootstrap.add_argument("--schema", default="public")
+    bootstrap.add_argument("--config", required=True)
+    bootstrap.add_argument("--program-profile", required=True)
+    bootstrap.add_argument("--compose-file", required=True)
+    bootstrap.add_argument("--project", required=True)
+    bootstrap.add_argument("--pinned-image", required=True)
+    bootstrap.add_argument("--artifact-root", required=True)
+    bootstrap.add_argument("--artifact-key-file", required=True)
+    bootstrap.add_argument("--owner", default="local-bootstrap")
     dashboard = subcommands.add_parser("serve-dashboard", help="Serve read-only engagement state on loopback")
     dashboard.add_argument("--database-url", default=os.environ.get("DATABASE_URL"))
     dashboard.add_argument("--engagement-id", required=True)
     dashboard.add_argument("--schema", default="public")
     dashboard.add_argument("--host", default="127.0.0.1")
     dashboard.add_argument("--port", type=int, default=8765)
+    console = subcommands.add_parser(
+        "serve-console-api", help="Serve a redacted, read-only operator projection on loopback",
+    )
+    console.add_argument("--database-url", default=os.environ.get("DATABASE_URL"))
+    console.add_argument("--schema", default="public")
+    console.add_argument("--host", default="127.0.0.1")
+    console.add_argument("--port", type=int, default=8766)
+    console.add_argument("--static-root")
     evaluation = subcommands.add_parser("evaluate-local", help="Run paired local dispatch evaluation")
     evaluation.add_argument("--database-url", default=os.environ.get("DATABASE_URL"))
     evaluation.add_argument("--output-dir", default="artifacts/evaluation")
@@ -104,12 +163,165 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "migrate":
         migrate(args.database_url, args.schema)
         return 0
+    if args.command == "engagement-init":
+        try:
+            config = load_live_config(args.config)
+            review = review_live_engagement(config, args.program_profile)
+        except (LiveConfigError, BriefGateDenied, PolicyBlocked, OSError, ValueError) as exc:
+            parser.error(str(exc))
+        migrate(args.database_url, args.schema)
+        store = PostgresStore(args.database_url, config.policy.engagement_id, args.schema)
+        created, version, digest = admit_live_engagement(config, store, review=review)
+        print(json.dumps({
+            "engagement_id": config.policy.engagement_id,
+            "status": "ADMITTED" if created else "EXISTING",
+            "policy_version": version, "policy_sha256": digest,
+            "config_sha256": config.config_sha256,
+            "program_profile_sha256": review.profile_sha256,
+        }, sort_keys=True))
+        return 0
+    if args.command == "engagement-run":
+        try:
+            config = load_live_config(args.config)
+            review = review_live_engagement(config, args.program_profile)
+            PolicyEnforcer(config.policy).check_window()
+            # Validate the local topology before reading account or artifact secrets.
+            compose_file = Path(args.compose_file).expanduser()
+            DockerComposeBoundary(compose_file, args.project)
+            validate_pinned_image_reference(args.pinned_image)
+            if not 1 <= len(args.owner) <= 64:
+                raise LiveConfigError("Run owner must be a bounded controller identity")
+            artifact_key = read_external_artifact_key(args.artifact_key_file)
+            plan = config.auth_plan()
+        except (LiveConfigError, BriefGateDenied, PolicyBlocked, IsolationUnavailable,
+                OSError, ValueError) as exc:
+            parser.error(str(exc))
+        try:
+            artifacts = SecureArtifactStore(
+                args.artifact_root, key=artifact_key,
+                retention_days=config.policy.artifact_retention_days,
+            )
+            migrate(args.database_url, args.schema)
+            store = PostgresStore(
+                args.database_url, config.policy.engagement_id, args.schema,
+                artifact_reader=artifacts.get,
+            )
+            admit_live_engagement(config, store, review=review)
+            with provision_local_live_runtime(
+                config, store, artifacts, plan, review=review,
+                compose_file=compose_file, project=args.project,
+                pinned_image=args.pinned_image,
+            ) as runtime:
+                summary = asyncio.run(run_prepared_engagement(
+                    config, store, plan, runtime.worker,
+                    owner=args.owner, review=review,
+                ))
+        except (IsolationUnavailable, LiveConfigError, BriefGateDenied, PolicyBlocked) as exc:
+            parser.error(str(exc))
+        except psycopg.Error:
+            parser.error("PostgreSQL admission or runtime failed; check the local controller database")
+        print(json.dumps({
+            "engagement_id": config.policy.engagement_id,
+            "config_sha256": config.config_sha256,
+            "program_profile_sha256": review.profile_sha256,
+            "state": summary.state.value,
+            "processed": summary.processed,
+            "observed": summary.observed,
+            "candidates": summary.candidates,
+            "blocked": summary.blocked,
+            "incomplete": summary.incomplete,
+            "unfinished_count": len(summary.unfinished_ids),
+            "spent_usd": str(summary.spent_usd),
+        }, sort_keys=True))
+        return 0 if (summary.state.value == "DRAINED" and not summary.blocked
+                     and not summary.incomplete and not summary.unfinished_ids) else 1
+    if args.command == "engagement-bootstrap":
+        try:
+            config = load_bootstrap_config(args.config)
+            review = review_bootstrap(config, args.program_profile)
+            PolicyEnforcer(config.policy).check_window()
+            compose_file = Path(args.compose_file).expanduser()
+            DockerComposeBoundary(compose_file, args.project)
+            validate_pinned_image_reference(args.pinned_image)
+            if not 1 <= len(args.owner) <= 64:
+                raise ValueError("Anonymous bootstrap owner is invalid")
+            artifact_key = read_external_artifact_key(args.artifact_key_file)
+        except (BriefGateDenied, PolicyBlocked, IsolationUnavailable,
+                OSError, ValueError) as exc:
+            parser.error(str(exc))
+        try:
+            artifacts = SecureArtifactStore(
+                args.artifact_root, key=artifact_key,
+                retention_days=config.policy.artifact_retention_days,
+            )
+            migrate(args.database_url, args.schema)
+            store = PostgresStore(
+                args.database_url, config.policy.engagement_id, args.schema,
+                artifact_reader=artifacts.get,
+            )
+            admit_bootstrap(config, store, review=review)
+            with provision_local_live_runtime(
+                config, store, artifacts, None, review=review,
+                compose_file=compose_file, project=args.project,
+                pinned_image=args.pinned_image,
+            ) as runtime:
+                summary = asyncio.run(run_prepared_bootstrap(
+                    config, store, runtime.worker, review=review, owner=args.owner,
+                ))
+                egress_decisions = tuple({
+                    "status": item.status, "reason": item.reason,
+                    "pinned_ip": item.pinned_ip,
+                } for item in runtime.proxy.decisions)
+        except (IsolationUnavailable, BriefGateDenied, PolicyBlocked, ValueError) as exc:
+            parser.error(str(exc))
+        except psycopg.Error:
+            parser.error("PostgreSQL bootstrap failed; check the local controller database")
+        print(json.dumps({
+            "engagement_id": config.policy.engagement_id,
+            "config_sha256": config.config_sha256,
+            "program_profile_sha256": review.profile_sha256,
+            "state": summary.state.value,
+            "observed": summary.observed,
+            "blocked": summary.blocked,
+            "incomplete": summary.incomplete,
+            "request_cap": 1,
+            "route_hints_are_untested": True,
+            "egress_decisions": egress_decisions,
+        }, sort_keys=True))
+        # DRAINED describes the queue, not whether the one admitted capture
+        # succeeded. A blocked or incomplete ticket must not look successful
+        # to an operator or a script checking this command's exit status.
+        return 0 if (summary.state.value == "DRAINED" and summary.observed == 1
+                     and not summary.blocked and not summary.incomplete
+                     and not summary.unfinished_ids) else 1
     if args.command == "serve-dashboard":
         source = PostgresDashboardSource(
             PostgresStore(args.database_url, args.engagement_id, args.schema),
         )
         server = create_dashboard_server(source, args.host, args.port)
         print(f"Dashboard listening on http://{args.host}:{server.server_port}/", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.server_close()
+        return 0
+    if args.command == "serve-console-api":
+        from .live_console import LiveConsoleSource, OperatorTokens, create_live_console_server
+
+        if args.host not in {"127.0.0.1", "::1"}:
+            parser.error("console API CLI is restricted to loopback without TLS ingress")
+        observer = os.environ.get("CONQUER_OPERATOR_TOKEN", "")
+        if not observer:
+            parser.error("CONQUER_OPERATOR_TOKEN is required")
+        server = create_live_console_server(
+            LiveConsoleSource(args.database_url, args.schema),
+            OperatorTokens(observer, os.environ.get("CONQUER_TRIAGER_TOKEN") or None),
+            host=args.host, port=args.port,
+            static_root=Path(args.static_root) if args.static_root else None,
+        )
+        print(f"Console API listening on http://{args.host}:{server.server_port}/", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

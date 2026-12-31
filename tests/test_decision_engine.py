@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -119,6 +120,30 @@ def test_invalid_or_duplicate_opportunities_never_enter_a_decision_batch() -> No
     engine = TacticalDecisionEngine(policy(), supported_kinds=(OpportunityKind.CROSS_PERSONA_READ,))
     with pytest.raises(ValueError, match="distinct"):
         engine.decide((opportunity("same"), opportunity("same")))
+
+
+def test_inferred_js_route_may_only_get_a_bounded_validation_ticket() -> None:
+    inferred = opportunity("script-literal", kind=OpportunityKind.ROUTE_VALIDATION,
+                           tier=EvidenceTier.INFERRED, impact=1, cost=6)
+    selected = TacticalDecisionEngine(
+        policy(), supported_kinds=(OpportunityKind.ROUTE_VALIDATION,),
+        limits=DecisionLimits(max_new_tickets=1, request_capacity=6),
+    ).decide((inferred,))
+    assert selected.selected == (inferred,)
+    assert selected.inferred_count == 1 and selected.observed_denominator == 0
+    no_capacity = TacticalDecisionEngine(
+        policy(), supported_kinds=(OpportunityKind.ROUTE_VALIDATION,),
+        limits=DecisionLimits(max_new_tickets=1, request_capacity=0),
+    ).decide((inferred,))
+    assert no_capacity.decisions[0].state is DecisionState.BUDGET
+    ordinary = replace(inferred, kind=OpportunityKind.CROSS_PERSONA_READ)
+    assert TacticalDecisionEngine(
+        policy(), supported_kinds=(OpportunityKind.CROSS_PERSONA_READ,),
+    ).decide((ordinary,)).decisions[0].state is DecisionState.INFERRED_ONLY
+    expired = replace(policy(), ends_at=datetime.now(timezone.utc) - timedelta(seconds=1))
+    assert TacticalDecisionEngine(
+        expired, supported_kinds=(OpportunityKind.ROUTE_VALIDATION,),
+    ).decide((inferred,)).decisions[0].state is DecisionState.OUT_OF_SCOPE
 
 
 def test_large_bounded_slice_preserves_auditable_selection_and_denominators() -> None:

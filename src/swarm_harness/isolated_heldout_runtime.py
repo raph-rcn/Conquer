@@ -216,7 +216,7 @@ def run_controller() -> None:
     key = Path(os.environ["ISOLATED_ARTIFACT_KEY_PATH"]).read_bytes()
     artifacts = SecureArtifactStore(Path("/exchange") / schema / "artifacts", key=key)
     target_ip = _target_ip()
-    request_cap = int(os.environ.get("ISOLATED_REQUEST_CAP", "80"))
+    request_cap = int(os.environ.get("ISOLATED_REQUEST_CAP", "120"))
     policy = EngagementPolicy(
         engagement_id=str(uuid4()), allowed_origins=(BASE,),
         allowed_personas=("owner", "peer", "unauthenticated"),
@@ -331,6 +331,7 @@ def run_controller() -> None:
         ).run_ready(limit=8)) if selected and not verifier_deferred else ()
     reports = tuple(item.candidate_id for item in outcomes
                     if item.state is FollowupState.VERIFIED)
+    untested_observed_routes = len(descriptors) - len(selected)
     result = {
         "fixture_only": True, "isolated_discovery_and_read": True,
         "evaluation_comparable": False,
@@ -342,6 +343,17 @@ def run_controller() -> None:
         "hunt_state": hunt_summary.state.value if hunt_summary else None,
         "observed_descriptors": len(descriptors),
         "selected_reads": len(selected), "verified_reports": len(reports),
+        "untested_observed_routes": untested_observed_routes,
+        "overall_state": (
+            "INCOMPLETE" if untested_observed_routes or window_deferred
+            or verifier_deferred or discovery_summary.state.value != "DRAINED"
+            or discovery_summary.incomplete or discovery_summary.blocked
+            or (hunt_summary is not None and (
+                hunt_summary.state.value != "DRAINED"
+                or hunt_summary.incomplete or hunt_summary.blocked
+            )) or store.list_candidates_ready_for_verification(limit=1)
+            else "DRAINED"
+        ),
         "window_deferred": window_deferred or verifier_deferred,
         "rejected_proofs": sum(item.state is FollowupState.REJECTED for item in outcomes),
         "requests_reserved": store.request_usage()[0], "request_cap": request_cap,

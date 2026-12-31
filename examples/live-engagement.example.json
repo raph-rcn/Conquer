@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "program_brief": {
+    "source_url": "https://example.test/authorized-program-brief",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "policy": {
+    "engagement_id": "replace-with-unique-engagement-id",
+    "allowed_origins": ["https://staging.example.test"],
+    "allowed_personas": ["owner", "peer"],
+    "allowed_actions": ["authenticate", "read"],
+    "allowed_methods": ["GET", "POST"],
+    "required_request_headers": {"X-Bug-Bounty": "ReplaceWithProgramMarker"},
+    "allowed_ip_networks": ["203.0.113.0/24"],
+    "excluded_path_prefixes": ["/payments", "/admin"],
+    "starts_at": "2030-01-01T10:00:00+00:00",
+    "ends_at": "2030-01-01T11:00:00+00:00",
+    "max_requests": 80,
+    "max_model_cost_usd": 0,
+    "max_concurrency": 2,
+    "max_requests_per_second": 2,
+    "max_request_burst": 4,
+    "allow_mutations": false,
+    "artifact_retention_days": 7,
+    "max_tickets": 100,
+    "max_ticket_depth": 8
+  },
+  "authentication": {
+    "mode": "bearer_json",
+    "login_url": "https://staging.example.test/session",
+    "identity_url": "https://staging.example.test/api/me",
+    "personas": {
+      "owner": {"tenant": "tenant-owner", "password_env": "CONQUER_OWNER_PASSWORD"},
+      "peer": {"tenant": "tenant-peer", "password_env": "CONQUER_PEER_PASSWORD"}
+    }
+  },
+  "html_discovery": {
+    "seeds": [
+      {"persona": "owner", "url": "https://staging.example.test/home"}
+    ],
+    "allowed_followup_prefixes": ["/api/", "/static/"]
+  },
+  "cleanup": {"persistent_effects": "forbidden"}
+}

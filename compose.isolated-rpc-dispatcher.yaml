@@ -1,6 +1,6 @@
 # Disposable one-shot RPC dispatcher test. Local tags are not production pins.
 x-harness: &harness
-  image: swarm-pentest-isolated-rpc-dispatcher:local
+  image: swarm-pentest-isolated-rpc-proof:local
   build: .
   read_only: true
   cap_drop: ["ALL"]

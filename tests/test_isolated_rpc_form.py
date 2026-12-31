@@ -119,6 +119,9 @@ def test_dispatcher_executes_form_discovery_via_lease_rpc_and_strict_relay(
                             operation, payload or {},
                         )
 
+                    def close(self) -> None:
+                        pass
+
                 monkeypatch.setattr(dispatcher, "LeaseRpcClient", DirectRpcClient)
                 monkeypatch.setattr(rpc_worker, "LeaseRpcClient", DirectRpcClient)
                 monkeypatch.setattr(rpc_worker, "_assert_worker_boundary", lambda *_args: None)
@@ -210,6 +213,9 @@ def test_worker_rejects_noncanonical_form_context_before_egress(
             def call(self, operation: str, payload: dict | None = None) -> dict:
                 assert operation == "context" and payload is None
                 return context
+
+            def close(self) -> None:
+                pass
 
         monkeypatch.setattr(rpc_worker, "LeaseRpcClient", ContextOnlyClient)
         monkeypatch.setattr(rpc_worker, "_assert_worker_boundary", lambda *_args: None)

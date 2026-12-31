@@ -149,7 +149,7 @@ class HttpExecutor:
         path = parsed.path or "/"
         if parsed.query:
             path += f"?{parsed.query}"
-        request_headers = dict(headers or {})
+        request_headers = self.policy.bind_required_headers(headers)
         normalized_names = [name.lower() for name in request_headers]
         if len(normalized_names) != len(set(normalized_names)):
             from .policy import PolicyBlocked

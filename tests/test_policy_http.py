@@ -8,6 +8,7 @@ from swarm_harness.contracts import EngagementPolicy, MissionTicket
 from swarm_harness.http_executor import HttpExecutor
 from swarm_harness.local_target import start_test_server
 from swarm_harness.policy import PolicyBlocked, PolicyEnforcer
+from swarm_harness.storage import _policy_from_record
 
 
 def ticket(base: str) -> MissionTicket:
@@ -28,6 +29,64 @@ def ticket(base: str) -> MissionTicket:
             ("GET", f"{base}/api/projects/project-a"),
         ),
     )
+
+
+def test_engagement_method_scope_rejects_ticket_and_preserves_old_policy_records() -> None:
+    base = "http://127.0.0.1:8000"
+    policy = EngagementPolicy(
+        engagement_id="local", allowed_origins=(base,),
+        allowed_personas=("bob",), allowed_actions=("login", "read"),
+        allowed_methods=("GET",), allowed_ip_networks=("127.0.0.1/32",),
+        allow_mutations=True,
+    )
+    with pytest.raises(PolicyBlocked, match="method is outside engagement scope"):
+        PolicyEnforcer(policy).check_ticket(ticket(base))
+    with pytest.raises(ValueError, match="methods"):
+        EngagementPolicy(
+            engagement_id="local", allowed_origins=(base,),
+            allowed_personas=("bob",), allowed_actions=("read",),
+            allowed_methods=("GET", "CONNECT"),
+        )
+    old_record = policy.to_record()
+    old_record.pop("allowed_methods")
+    restored = _policy_from_record(old_record)
+    assert "POST" in restored.allowed_methods
+    assert _policy_from_record(policy.to_record()).allowed_methods == ("GET",)
+
+
+def test_read_only_policy_allows_only_explicit_authentication_post() -> None:
+    base = "http://127.0.0.1:8000"
+    login = base + "/login"
+    policy = PolicyEnforcer(EngagementPolicy(
+        engagement_id="local", allowed_origins=(base,),
+        allowed_personas=("bob",), allowed_actions=("authenticate", "read"),
+        allowed_methods=("GET", "POST"), authentication_urls=(login,),
+        required_request_headers=(("X-Bug-Bounty", "SyntheticPilot"),),
+        allowed_ip_networks=("127.0.0.1/32",), allow_mutations=False,
+    ))
+    mission = MissionTicket(
+        engagement_id="local", target_url=login, persona="bob",
+        hypothesis="Owned account login", permitted_tools=("http",),
+        permitted_actions=("authenticate", "read"),
+        expected_evidence=("raw_http",), success_criterion="Identity readback",
+        stop_criterion="Login denied", request_budget=2,
+        request_allowlist=(("POST", login), ("GET", base + "/api/me")),
+    )
+    policy.check_ticket(mission)
+    assert policy.authentication_post_allowed(mission, "POST", login, "authenticate")
+    assert policy.bind_required_headers({}) == {"X-Bug-Bounty": "SyntheticPilot"}
+    with pytest.raises(PolicyBlocked, match="conflicts"):
+        policy.bind_required_headers({"x-bug-bounty": "wrong"})
+    assert not policy.authentication_post_allowed(mission, "POST", login, "read")
+    with pytest.raises(PolicyBlocked, match="read-only"):
+        policy.check_ticket(MissionTicket(
+            engagement_id="local", target_url=base + "/other", persona="bob",
+            hypothesis="Other POST", permitted_tools=("http",),
+            permitted_actions=("authenticate", "read"),
+            expected_evidence=("raw_http",), success_criterion="no",
+            stop_criterion="no", request_budget=2,
+            request_allowlist=(("POST", base + "/other"),),
+        ))
 
 
 def test_policy_checked_http_capture_and_exact_request_allowlist() -> None:

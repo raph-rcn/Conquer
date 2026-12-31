@@ -37,12 +37,17 @@ def dispatch(envelope: bytes) -> dict:
             or not isinstance(ticket_id, str) or _ID.fullmatch(ticket_id) is None
             or not isinstance(lease_id, str) or _ID.fullmatch(lease_id) is None
             or not isinstance(mode, str)
-            or mode not in {"authenticated_discovery", "observed_read"}
+            or mode not in {"authenticated_discovery", "observed_read",
+                            "observed_read_verifier", "html_resource_capture",
+                            "anonymous_bootstrap"}
             or not isinstance(row["capability"], str)
             or not isinstance(digest, str) or _SHA256.fullmatch(digest) is None):
         raise WorkerRpcError("Lease envelope identity or mode is invalid")
     rpc = LeaseRpcClient(ticket_id, lease_id, row["capability"])
-    context = rpc.call("context")
+    try:
+        context = rpc.call("context")
+    finally:
+        rpc.close()
     try:
         mission = context["ticket"]["mission"]
         canonical = json.dumps(mission, sort_keys=True, separators=(",", ":")).encode()
@@ -66,6 +71,9 @@ def main() -> int:
         return 0
     except Exception as exc:
         # Never render the capability, persona password, raw traffic, or DB text.
+        if isinstance(exc, WorkerRpcError):
+            print("ISOLATED_RPC_FAILURE_CATEGORY " + exc.code,
+                  file=sys.stderr, flush=True)
         print("ISOLATED_RPC_JOB_FAILURE " + type(exc).__name__, file=sys.stderr, flush=True)
         return 1
 

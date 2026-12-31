@@ -66,6 +66,8 @@ class EgressLimits:
     dns_timeout_seconds: float = 3.0
     requests_per_second: float = 10.0
     burst: int = 10
+    wait_for_rate_slot: bool = False
+    max_rate_wait_seconds: float = 0.0
 
     def __post_init__(self) -> None:
         if not self.allowed_methods or any(method != method.upper() for method in self.allowed_methods):
@@ -80,6 +82,9 @@ class EgressLimits:
             or self.requests_per_second <= 0
             or not isinstance(self.burst, int) or isinstance(self.burst, bool)
             or self.burst < 1
+            or not isinstance(self.wait_for_rate_slot, bool)
+            or (self.wait_for_rate_slot and not 0 < self.max_rate_wait_seconds <= 15)
+            or (not self.wait_for_rate_slot and self.max_rate_wait_seconds != 0)
         ):
             raise ValueError("invalid egress limits")
 
@@ -173,8 +178,13 @@ class _State:
         for method, url in allowlist:
             if method not in self.limits.allowed_methods:
                 raise PolicyBlocked("Ticket method is not allowed by the proxy")
+            if method not in self.policy.policy.allowed_methods:
+                raise PolicyBlocked("Ticket method is outside engagement scope")
             self.policy.check_url(url)
-            if method not in {"GET", "HEAD", "OPTIONS"} and not self.policy.policy.allow_mutations:
+            if (method not in {"GET", "HEAD", "OPTIONS"}
+                    and not self.policy.policy.allow_mutations
+                    and not self.policy.authentication_post_allowed(
+                        ticket, method, url, "authenticate")):
                 raise PolicyBlocked("Ticket mutation is outside policy")
         token = secrets.token_urlsafe(32)
         digest = hashlib.sha256(token.encode("ascii")).hexdigest()
@@ -237,33 +247,58 @@ class _State:
         with self.lock:
             return self._grant_denial_locked(token, method, url)
 
+    def authentication_grant_allowed(self, token: str | None, method: str, url: str) -> bool:
+        """The relay accepts a read-only login POST only under an exact ticket grant."""
+
+        if not self.strict_grants or token is None:
+            return False
+        digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+        with self.lock:
+            grant = self.grants.get(digest)
+            if grant is None or (method, url) not in grant.allowlist:
+                return False
+            ticket = self.ticket_contracts.get(grant.ticket_id)
+            return ticket is not None and self.policy.authentication_post_allowed(
+                ticket, method, url, "authenticate",
+            )
+
     def reserve_for_request(self, token: str | None, method: str, url: str) -> str | None:
         """Atomically charge the global rate/cap and this exact grant."""
 
-        denial = self.grant_denial(token, method, url)
-        if denial is not None:
-            return denial
-        with self.lock:
-            denial = self._grant_denial_locked(token, method, url)
+        started = time.monotonic()
+        while True:
+            denial = self.grant_denial(token, method, url)
             if denial is not None:
                 return denial
-            now = time.monotonic()
-            self.tokens = min(
-                float(self.limits.burst),
-                self.tokens + (now - self.last_refill) * self.limits.requests_per_second,
-            )
-            self.last_refill = now
-            if self.requests >= min(self.limits.max_requests, self.policy.policy.max_requests) or self.tokens < 1:
+            with self.lock:
+                denial = self._grant_denial_locked(token, method, url)
+                if denial is not None:
+                    return denial
+                now = time.monotonic()
+                self.tokens = min(
+                    float(self.limits.burst),
+                    self.tokens + (now - self.last_refill) * self.limits.requests_per_second,
+                )
+                self.last_refill = now
+                if self.requests >= min(self.limits.max_requests, self.policy.policy.max_requests):
+                    return "EGRESS_RATE_OR_BUDGET_LIMIT"
+                if self.tokens >= 1:
+                    if self.strict_grants:
+                        assert token is not None
+                        digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+                        grant = self.grants[digest]
+                        grant.remaining -= 1
+                        self.ticket_spent[grant.ticket_id] = self.ticket_spent.get(grant.ticket_id, 0) + 1
+                    self.tokens -= 1
+                    self.requests += 1
+                    return None
+                wait = (1 - self.tokens) / self.limits.requests_per_second + 0.01
+            if (not self.limits.wait_for_rate_slot
+                    or time.monotonic() - started + wait > self.limits.max_rate_wait_seconds):
                 return "EGRESS_RATE_OR_BUDGET_LIMIT"
-            if self.strict_grants:
-                assert token is not None
-                digest = hashlib.sha256(token.encode("ascii")).hexdigest()
-                grant = self.grants[digest]
-                grant.remaining -= 1
-                self.ticket_spent[grant.ticket_id] = self.ticket_spent.get(grant.ticket_id, 0) + 1
-            self.tokens -= 1
-            self.requests += 1
-            return None
+            # Never hold the relay lock while waiting. The next iteration
+            # rechecks grant expiry, revocation and the shared request cap.
+            time.sleep(wait)
 
     def grant_lease_denial(self, token: str | None) -> str | None:
         """Recheck a reserved grant's lease immediately before upstream I/O.
@@ -511,14 +546,23 @@ def _handler_type(state: _State) -> type[BaseHTTPRequestHandler]:
             try:
                 if self.command not in state.limits.allowed_methods:
                     raise ValueError("METHOD_NOT_ALLOWED")
-                if self.command not in {"GET", "HEAD", "OPTIONS"} and not state.policy.policy.allow_mutations:
-                    raise PolicyBlocked("mutations are not allowed by policy")
+                if self.command not in state.policy.policy.allowed_methods:
+                    raise ValueError("METHOD_NOT_ALLOWED")
                 grant_token = self._grant_token()
                 grant_denial = state.grant_denial(grant_token, self.command, url)
                 if grant_denial is not None:
                     self._reject(429 if grant_denial == "GRANT_EXHAUSTED" else 403,
                                  grant_denial, url=url)
                     return
+                if (self.command not in {"GET", "HEAD", "OPTIONS"}
+                        and not state.policy.policy.allow_mutations
+                        and not state.authentication_grant_allowed(grant_token, self.command, url)):
+                    raise PolicyBlocked("mutations are not allowed by policy")
+                for name, value in state.policy.policy.required_request_headers:
+                    seen = self.headers.get_all(name) or []
+                    if len(seen) != 1 or seen[0] != value:
+                        self._reject(403, "REQUIRED_HEADER_MISSING", url=url)
+                        return
                 hostname, scheme, path, port, pinned_ip = self._validate_target()
                 lengths = self.headers.get_all("Content-Length") or []
                 if self.command not in {"GET", "HEAD", "OPTIONS"} and not lengths:

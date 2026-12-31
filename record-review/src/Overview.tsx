@@ -41,11 +41,11 @@ function Plot() {
       </div>
       <div className="plotIntro">
         <strong>{sum}</strong>
-        <span>durable events</span>
+        <span>requests tried</span>
         <span className="separator" />
         12:00 – 15:00 UTC
       </div>
-      <div className="bars" role="group" aria-label="Durable events in five minute intervals">
+      <div className="bars" role="group" aria-label="Requests tried in five minute intervals">
         <div className="ticks">
           {[max, Math.floor((max * 2) / 3), Math.floor(max / 3), 0].map((n) => (
             <span key={n}>{n}</span>
@@ -59,7 +59,7 @@ function Plot() {
               d.start +
               ' UTC, ' +
               d.n +
-              ' events, ' +
+              ' requests, ' +
               d.values.map((n, j) => n + ' ' + series[j]).join(', ')
             }
             className={'bin ' + (idx === i ? 'current' : '')}
@@ -91,12 +91,12 @@ function Plot() {
           className="annotation"
           style={{ left: 'clamp(61px,' + ((idx + 0.5) / bins.length) * 100 + '%,100% - 61px)' }}
         >
-          <code>{b.start}</code> · {value} {value === 1 ? 'event' : 'events'}
+          <code>{b.start}</code> · {value} {value === 1 ? 'request' : 'requests'}
         </div>
       </div>
       {table && (
         <Modal close={() => showTable(false)} title="Five-minute intervals">
-          <p className="muted fineprint">All streams · Choose a start time to open its events.</p>
+          <p className="muted fineprint">All phases · Choose a start time to open its requests.</p>
           <table className="intervals">
             <thead>
               <tr>

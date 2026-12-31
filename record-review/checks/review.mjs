@@ -204,7 +204,7 @@ try {
     385,
   )
   await p.keyboard.press('Escape')
-  done('Chart table parity, 36 bins and 385 durable events')
+  done('Chart table parity, 36 bins and 385 requests')
   const selected = $('.bin.current')
   await selected.focus()
   await p.keyboard.press('ArrowRight')
@@ -214,7 +214,7 @@ try {
   )
   await p.keyboard.press('ArrowLeft')
   await p.keyboard.press('Enter')
-  await see('24 of 385 events')
+  await see('24 of 385 requests')
   await click('.timeline .btn')
   assert.equal(await $('.timeline button:not(.btn)').count(), 24)
   await click('.timeline button:nth-child(23)')
@@ -223,7 +223,7 @@ try {
   await p.reload()
   await see(item.id)
   assert.equal(JSON.parse(await $('.indexDetail pre').textContent()).id, item.id)
-  done('Keyboard chart drill-down, 24 events and durable event deep link')
+  done('Keyboard chart drill-down, 24 requests and durable request deep link')
   await go('coverage')
   await $('select').selectOption({ label: 'Missing' })
   assert.equal(await $('.ledger tbody tr').count(), 2)
@@ -327,7 +327,7 @@ try {
   await p.locator('.reading h2').filter({ hasText: 'Access log' }).waitFor()
   done('Phone navigation, list inspector and evidence selector')
   const over = []
-  for (const width of [320, 390, 720, 820, 980, 1100, 1101, 1280, 1440, 1600]) {
+  for (const width of [320, 390, 720, 820, 980, 1100, 1101, 1280, 1440, 1600, 1920, 2560, 3440]) {
     await p.setViewportSize({ width, height: 900 })
     for (const route of [
       'overview',
@@ -366,9 +366,23 @@ try {
     }
   }
   assert.deepEqual(over, [])
+  await p.setViewportSize({ width: 1440, height: 1200 })
+  await p.goto(url + '?theme=light#/overview')
+  await $('.bars').waitFor()
+  const tallChart = await $('.bars').evaluate((e) => e.getBoundingClientRect().height)
+  assert(tallChart > 126, 'Chart did not grow with the viewport height')
+  await p.goto(url + '?theme=light#/orchestration')
+  await $('.or-tree').waitFor()
+  const tallOr = await $('.or-tree').evaluate((e) => e.getBoundingClientRect().height)
+  assert(tallOr > 620, 'Orchestration did not grow with the viewport height')
+  await p.goto(url + '?theme=light#/asset-graph')
+  await $('.ag-stage').waitFor()
+  const tallAg = await $('.ag-stage').evaluate((e) => e.getBoundingClientRect().height)
+  assert(tallAg > 760, 'Asset Graph did not grow with the viewport height')
+  done('Chart, Orchestration and Asset Graph grow with a taller viewport')
   done('Asset Graph has a separate five-asset legend and 12 distinct circles containing their labels')
   done('Asset Graph has no central node or connectors at desktop and phone widths')
-  done('No page-level overflow at 10 widths across 10 routes with reduced motion')
+  done('No page-level overflow at 13 widths across 10 routes with reduced motion')
   assert.deepEqual(errors, [])
   assert.deepEqual(requests, [])
   done('No page errors or HTTP requests in the offline walkthrough')

@@ -282,20 +282,50 @@ export const bins = totals.map((n, i) => {
   return { start: clock(i * 5), end: clock(i * 5 + 5), values: [a, b, n - a - b], n }
 })
 export const sum = totals.reduce((a, b) => a + b, 0)
+const requests: [string, string, string, number, string][][] = [
+  [
+    ['GET', '/exports/:id', 'id=exp_8f3c', 200, 'alice'],
+    ['GET', '/projects/:id', 'id=prj_4a1', 200, 'alice'],
+    ['GET', '/admin/settings', '', 200, 'alice'],
+    ['GET', '/widgets/config', '', 200, 'bob'],
+    ['GET', '/auth/refresh', '', 401, 'unauth'],
+  ],
+  [
+    ['GET', '/exports/:id', 'id=exp_8f3c', 200, 'bob'],
+    ['GET', '/search', "q=' OR 1=1--", 200, 'alice'],
+    ['POST', '/credits/claim', '{"entitlement":"one-time"}', 200, 'alice'],
+    ['POST', '/approvals/:id', '{"decision":"approved"}', 200, 'bob'],
+    ['GET', '/projects/:id', 'id=prj_4a1', 200, 'bob'],
+    ['POST', '/templates/preview', 'template={{7*7}}', 200, 'alice'],
+    ['GET', '/messages', 'thread=support-14', 200, 'bob'],
+  ],
+  [
+    ['GET', '/exports/:id', 'control: owner', 200, 'alice'],
+    ['GET', '/exports/:id', 'control: peer', 200, 'bob'],
+    ['GET', '/exports/:id', 'control: unauth', 401, 'unauth'],
+    ['GET', '/projects/:id', 'control: wrong object', 403, 'bob'],
+    ['POST', '/approvals/:id', 'control: owner before', 200, 'alice'],
+    ['GET', '/auth/logout', '', 204, 'alice'],
+  ],
+]
 export const activity = bins
   .flatMap(({ start, values }, i) =>
     values.flatMap((v, k) =>
-      Array.from({ length: v }, (_, j) => ({
-        id: 'IX-' + (10000 + 100 * i + 30 * k + j),
-        source: series[k],
-        bucket: start,
-        time: clock(i * 5 + (j % 5)) + ':' + String((j * 11 + k * 7 + i) % 60).padStart(2, '0'),
-        title: [
-          ['Route observed', 'JS chunk indexed', 'Session mapped'],
-          ['Ticket leased', 'Payload replayed', 'Candidate drafted'],
-          ['Control passed', 'Finding verified', 'Cleanup read-back'],
-        ][k][(j + i) % 3],
-      })),
+      Array.from({ length: v }, (_, j) => {
+        const [method, path, payload, status, persona] = requests[k][(j + i) % requests[k].length]
+        return {
+          id: 'IX-' + (10000 + 100 * i + 30 * k + j),
+          source: series[k],
+          bucket: start,
+          time: clock(i * 5 + (j % 5)) + ':' + String((j * 11 + k * 7 + i) % 60).padStart(2, '0'),
+          title: method + ' ' + path + (payload ? ' · ' + payload : ''),
+          method,
+          path,
+          payload,
+          status,
+          persona,
+        }
+      }),
     ),
   )
   .sort((a, b) => b.time.localeCompare(a.time) || a.id.localeCompare(b.id))

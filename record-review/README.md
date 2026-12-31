@@ -10,7 +10,7 @@ Open [conquer.html](conquer.html) directly in a modern browser. The file include
 2. Open **Cases** and select **Cross-tenant export exposes owner canary**. Compare exchanges, then open the access log. The finding confirms a cross-tenant read but cannot establish that other export paths are affected.
 3. Filter Coverage to **Missing**. Open an independent check, read the reason, then export the filtered subset.
 4. Open **Search predicate looks injectable**. The tenant filter explains rejection. The engagement report contains only three verified findings.
-5. On Overview select the **13:30** bar or **5 min intervals**. Open an event to review its timestamp and fields. Use Cmd/Ctrl K to jump to a page, finding or evidence ID.
+5. On Overview select the **13:30** bar or **5 min intervals**. Open a request in the Activity tab to review its method, path, payload and response. Use Cmd/Ctrl K to jump to a page, finding or evidence ID.
 6. Open **Orchestration** to replay the swarm’s changes. Select a role to pause, follow its parent, or step through the creation and removal of workers.
 7. In [Asset Graph](conquer.html#/asset-graph), search for `/exports/:id`. Select its bubble and open finding IR-284 from the details panel. The legend names the five discovered assets and opens their summaries.
 

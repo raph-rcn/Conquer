@@ -212,7 +212,7 @@
     gap: 12px;
   }
   .bars {
-    height: 110px;
+    height: clamp(110px, calc(16vh - 25px), 180px);
     margin-left: 20px;
   }
   .bin {
@@ -640,7 +640,7 @@
     padding: 19px 21px;
   }
   .conquer .bars {
-    height: 112px;
+    height: clamp(112px, calc(16vh - 32px), 200px);
     margin: 34px 0 24px 26px;
   }
   .conquer .stripe {

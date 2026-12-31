@@ -2,7 +2,7 @@
   --or-accent: var(--brand);
   --or-link: var(--edge);
   --or-gap: 16px;
-  --or-height: clamp(510px, 57vh, 620px);
+  --or-height: clamp(510px, calc(100vh - 387px), 1000px);
   --or-chrome: 60px;
   --or-cut: clamp(290px, 24.5vw, 350px);
 }
@@ -685,7 +685,7 @@
 
 @media (min-width: 1101px) and (max-width: 1359px) {
   .or-view {
-    --or-height: 454px;
+    --or-height: clamp(454px, calc(100vh - 447px), 820px);
     --or-cut: clamp(284px, 24vw, 324px);
     --or-gap: 14px;
     --or-chrome: 54px;

@@ -122,10 +122,10 @@ export function Crumb({ to, label }: { to: string; label: string }) {
     </a>
   )
 }
-export function Empty({ clear }: { clear: () => void }) {
+export function Empty({ clear, label = 'No matching findings' }: { clear: () => void; label?: string }) {
   return (
     <div className="empty">
-      <b>No matching findings</b>
+      <b>{label}</b>
       <button className="btn" onClick={clear}>
         Clear filters
       </button>

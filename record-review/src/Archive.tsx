@@ -363,14 +363,17 @@ function Activity({ id, params }: { id: string; params: URLSearchParams }) {
     (a) =>
       (!type || a.source === type) &&
       (!from || a.bucket === from) &&
-      [a.id, a.time, a.title].join(' ').toLowerCase().includes(search.trim().toLowerCase()),
+      [a.id, a.time, a.title, a.method, a.path, a.payload, String(a.status), a.persona]
+        .join(' ')
+        .toLowerCase()
+        .includes(search.trim().toLowerCase()),
   )
   const item = activity.find((a) => a.id === id)
   if (id && !item)
     return (
       <>
-        <h1>Event unavailable</h1>
-        <Crumb to={href('Activity')} label="All events" />
+        <h1>Request unavailable</h1>
+        <Crumb to={href('Activity')} label="All requests" />
       </>
     )
   return (
@@ -381,15 +384,15 @@ function Activity({ id, params }: { id: string; params: URLSearchParams }) {
             <CalendarDays size={15} />
             {day} · UTC
           </div>
-          <h1>Event activity</h1>
+          <h1>Request log</h1>
         </div>
         <button
           className="btn"
           disabled={!result.length}
           onClick={() =>
             csv('activity', [
-              ['ID', 'UTC', 'Stream', 'Event'],
-              ...result.map((a) => [a.id, a.time, a.source, a.title]),
+              ['ID', 'UTC', 'Phase', 'Method', 'Path', 'Payload', 'Status', 'Persona'],
+              ...result.map((a) => [a.id, a.time, a.source, a.method, a.path, a.payload, String(a.status), a.persona]),
             ])
           }
         >
@@ -398,7 +401,7 @@ function Activity({ id, params }: { id: string; params: URLSearchParams }) {
         </button>
       </div>
       <p className="lead">
-        Durable events from 12:00 to 15:00 UTC. Verification decisions have a separate{' '}
+        Every request tried from 12:00 to 15:00 UTC, with its payload and response. Verification decisions have a separate{' '}
         <a href={href('Cases')} className="link">
           register
         </a>
@@ -408,9 +411,9 @@ function Activity({ id, params }: { id: string; params: URLSearchParams }) {
         <label className="searchbox">
           <Search size={16} />
           <input
-            aria-label="Search entries"
+            aria-label="Search requests"
             value={search}
-            placeholder="Event ID or type"
+            placeholder="Path, payload or ID"
             onChange={(e) => {
               query(e.target.value)
               if (id) change(type, from)
@@ -418,8 +421,8 @@ function Activity({ id, params }: { id: string; params: URLSearchParams }) {
           />
         </label>
         <label className="pick">
-          <select aria-label="Stream" value={type} onChange={(e) => change(e.target.value, from)}>
-            <option value="">All streams</option>
+          <select aria-label="Phase" value={type} onChange={(e) => change(e.target.value, from)}>
+            <option value="">All phases</option>
             {series.map((s) => (
               <option key={s}>{s}</option>
             ))}
@@ -436,7 +439,7 @@ function Activity({ id, params }: { id: string; params: URLSearchParams }) {
           </select>
         </label>
         <span className="muted">
-          {result.length} of {activity.length} events
+          {result.length} of {activity.length} requests
         </span>
       </div>
       <div className="activityLayout">
@@ -467,6 +470,7 @@ function Activity({ id, params }: { id: string; params: URLSearchParams }) {
                 query('')
                 change('', '')
               }}
+              label="No matching requests"
             />
           )}
           {limit < result.length && (
@@ -485,7 +489,7 @@ function Activity({ id, params }: { id: string; params: URLSearchParams }) {
               <h2>{item.title}</h2>
               <dl>
                 <div>
-                  <dt>Event</dt>
+                  <dt>Request ID</dt>
                   <dd>
                     <code>{item.id}</code>
                   </dd>
@@ -497,18 +501,18 @@ function Activity({ id, params }: { id: string; params: URLSearchParams }) {
                   </dd>
                 </div>
                 <div>
-                  <dt>Stream</dt>
+                  <dt>Phase</dt>
                   <dd>{item.source}</dd>
                 </div>
               </dl>
               <pre>{JSON.stringify(item, null, 2)}</pre>
               <button className="link" onClick={() => change(type, from)}>
-                Close entry <X size={14} />
+                Close request <X size={14} />
               </button>
             </>
           ) : (
             <>
-              <h2>Engagement snapshot</h2>
+              <h2>Request snapshot</h2>
               <p>
                 {day} · {at}
               </p>
@@ -531,7 +535,7 @@ function Activity({ id, params }: { id: string; params: URLSearchParams }) {
                   </b>
                 </button>
               ))}
-              <p>Choose an event to read its durable fields.</p>
+              <p>Choose a request to read its raw payload and response.</p>
             </>
           )}
         </div>

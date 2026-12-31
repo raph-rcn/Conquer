@@ -117,6 +117,7 @@ svg {
   --row: 51px;
   --radius: 12px;
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--base);
   color: var(--ink);
   display: grid;
@@ -193,6 +194,7 @@ main:focus,
 }
 .rail {
   height: 100vh;
+  height: 100dvh;
   position: sticky;
   top: 0;
   overflow: auto;
@@ -451,7 +453,6 @@ footer {
 main,
 footer {
   width: 100%;
-  max-width: 1536px;
   margin: 0 auto;
   padding: 32px var(--gutter);
 }
@@ -599,7 +600,7 @@ p {
 .bars {
   position: relative;
   display: flex;
-  height: 126px;
+  height: clamp(126px, calc(16vh - 18px), 260px);
   margin: 40px 0 27px 30px;
 }
 .ticks {
@@ -960,6 +961,11 @@ dialog input {
   grid-template-columns: minmax(0, 1fr) clamp(294px, 25vw, 358px);
   gap: 16px;
   margin-top: 22px;
+}
+@media (min-width: 981px) {
+  .workspace {
+    min-height: clamp(607px, calc(100vh - 293px), 1000px);
+  }
 }
 .canvas {
   overflow: clip;

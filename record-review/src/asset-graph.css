@@ -1,6 +1,6 @@
 .ag-page {
   --berry: #aa3875;
-  --ag-height: clamp(580px, 70vh, 760px);
+  --ag-height: clamp(580px, calc(100vh - 270px), 1000px);
   --ag-pad: 22px;
   --ag-gap: 16px;
   --ag-col: clamp(292px, 24.5vw, 350px);
@@ -115,7 +115,7 @@
   background: radial-gradient(var(--dots) 0.85px, transparent 1px) 0 0/17px 17px;
 }
 .ag-cluster {
-  --d: min(15.5cqw, 24cqh, 158px);
+  --d: min(15.5cqw, 24cqh, 190px);
 }
 .ag-doc {
   position: absolute;
@@ -473,7 +473,7 @@
 }
 @media (min-width: 1101px) and (max-width: 1359px) {
   .ag-page {
-    --ag-height: clamp(535px, 70vh, 650px);
+    --ag-height: clamp(560px, calc(100vh - 340px), 820px);
     --ag-pad: 19px;
     --ag-gap: 14px;
     --ag-col: clamp(280px, 24.5vw, 323px);

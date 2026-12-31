@@ -4,7 +4,7 @@ Conquer is a read-only archive for a fictional authorized web engagement. A date
 
 ## From summary to source
 
-* **Overview** uses the engagement name, a one-sentence summary and one primary action. The activity chart shows when durable events arrived. The status rows explain where verification stands.
+* **Overview** uses the engagement name, a one-sentence summary and one primary action. The activity chart shows when requests were sent. The status rows explain where verification stands.
 * **Orchestration** shows the swarm actively working the engagement in a scripted replay. Follow a branch to see who reports to whom. A timeline preserves the order of changes, including departures.
 * **Asset Graph** shows 12 discovered endpoints inside equal-sized bubbles, grouped by the asset that serves them. A separate legend names the five assets. The panel links each endpoint to its finding.
 * **Investigation** gives the attack paths the most space. Thin curves connect eight labeled steps. Selecting a step or relationship highlights it and fills the adjacent inspector.

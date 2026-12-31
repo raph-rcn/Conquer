@@ -1,0 +1,156 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  color: #191f31;
+  background: #fafbfe;
+  font:
+    16px/1.65 system-ui,
+    sans-serif;
+}
+header {
+  background: #171b2e;
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+nav,
+main {
+  max-width: 1072px;
+  padding: 0 24px;
+  margin: auto;
+}
+nav {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  min-height: 60px;
+  white-space: nowrap;
+  overflow-x: auto;
+}
+nav strong {
+  font-size: 21px;
+  color: white;
+  letter-spacing: -0.05em;
+  margin-right: auto;
+}
+nav a {
+  font-size: 14px;
+  color: #e3e3fc;
+  text-decoration: none;
+}
+nav a:hover {
+  text-decoration: underline;
+}
+section,
+.hero {
+  padding: 40px 0;
+  border-bottom: 1px solid #d6dae7;
+  scroll-margin-top: 58px;
+}
+h1,
+h2,
+h3 {
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+}
+h1 {
+  font-size: 34px;
+  margin: 6px 0 16px;
+}
+h2 {
+  font-size: 24px;
+  margin: 38px 0 15px;
+}
+h3 {
+  font-size: 19px;
+  margin: 25px 0 10px;
+}
+p,
+li {
+  max-width: 80ch;
+}
+li {
+  margin: 10px 0;
+}
+a,
+small {
+  color: #5145ce;
+  text-underline-offset: 3px;
+}
+small {
+  font-weight: 650;
+  letter-spacing: 0.1em;
+}
+.hero h1 {
+  font-size: clamp(35px, 5vw, 54px);
+}
+.hero p {
+  font-size: 18px;
+  color: #596377;
+}
+.hero img {
+  max-width: 100%;
+  border-radius: 14px;
+  border: 1px solid #d6dae7;
+  margin-top: 12px;
+}
+.scroll {
+  overflow: auto;
+}
+table {
+  width: 100%;
+  border-spacing: 0;
+  border: 1px solid #dde2eb;
+  border-radius: 8px;
+  overflow: hidden;
+  font-size: 14px;
+  min-width: 680px;
+  background: white;
+}
+td,
+th {
+  padding: 12px;
+  text-align: left;
+  vertical-align: top;
+}
+th {
+  background: #eeedff;
+  font-weight: 600;
+}
+td {
+  border-top: 1px solid #dde2eb;
+}
+td:first-child {
+  min-width: 125px;
+  font-weight: 550;
+}
+code {
+  font-size: 13px;
+}
+@media print {
+  header,
+  .hero {
+    display: none;
+  }
+  .scroll {
+    overflow: visible;
+  }
+  table {
+    font-size: 10px;
+    min-width: 0;
+  }
+  td,
+  th {
+    padding: 5px;
+  }
+  tr,
+  h2,
+  h3 {
+    break-inside: avoid;
+  }
+  section {
+    break-before: page;
+  }
+}

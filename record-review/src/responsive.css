@@ -1,0 +1,825 @@
+.conquer.collapsed {
+  --nav: 70px;
+}
+.collapsed .rail {
+  padding: 0 12px;
+}
+.collapsed
+  .rail
+  :is(.navitem span, .navitem small, .logo span, .saved, .groupName, .identity > div:last-child) {
+  display: none;
+}
+.collapsed .rail :is(.logo, .navitem, .identity) {
+  padding-inline: 0;
+  justify-content: center;
+}
+.collapsed .rail .navitem {
+  height: 44px;
+}
+@media (max-width: 1250px) {
+  .app {
+    --gutter: 26px;
+  }
+  .conquer:not(.collapsed) {
+    --nav: 194px;
+  }
+  .rail {
+    padding: 0 10px;
+  }
+  .navitem {
+    gap: 9px;
+  }
+  .caseTable td,
+  .caseTable th {
+    padding-inline: 10px;
+  }
+  .caseTable td:nth-child(2) {
+    width: 34%;
+  }
+  .plot,
+  .summary,
+  .inspector,
+  .marginNote,
+  .proof {
+    padding: 20px;
+  }
+}
+@media (max-width: 1100px) {
+  .app.conquer {
+    --nav: 0px;
+    --gutter: 24px;
+    display: block;
+  }
+  .app .rail,
+  .app .collapse {
+    display: none;
+  }
+  .mobileNav {
+    display: flex;
+  }
+  .mobileMenu {
+    border-radius: 10px;
+    max-height: 70vh;
+    overflow: auto;
+  }
+  .mobileMenu nav {
+    display: block;
+  }
+  .mobileMenu .logo,
+  .mobileMenu .saved,
+  .mobileMenu .identity {
+    display: none;
+  }
+  .mobileMenu .navfoot {
+    padding: 12px 0;
+  }
+  .mapTools .focusbtn span {
+    display: none;
+  }
+}
+@media (max-width: 980px) {
+  .app .workspace {
+    grid-template-columns: 1fr;
+  }
+  .app :is(.canvas, .inspector) {
+    grid-column: auto;
+    grid-row: auto;
+  }
+  .inspector {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 24px;
+    align-content: start;
+  }
+  .inspector > * {
+    grid-column: 1;
+  }
+  .inspector .status {
+    width: fit-content;
+  }
+  .inspector h3 {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .inspector .related {
+    grid-column: 2;
+    grid-row: 2/6;
+  }
+  .inspector .btn {
+    grid-column: 2;
+    grid-row: 6;
+  }
+  .app .analytics {
+    grid-template-columns: minmax(0, 1.8fr) minmax(230px, 1fr);
+    gap: 14px;
+  }
+  .summary a {
+    height: 44px;
+  }
+  .caseTable :is(th, td):nth-child(4),
+  .caseTable :is(th, td):nth-child(7) {
+    display: none;
+  }
+  .legend span {
+    display: none;
+  }
+  .intro {
+    align-items: start;
+  }
+  .intro .btn {
+    margin-top: 26px;
+  }
+  .app .document {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .app .document > * {
+    grid-column: 1;
+    grid-row: auto;
+  }
+  .marginNote {
+    position: static;
+  }
+  .openSearch {
+    width: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+  .openSearch span,
+  .openSearch kbd {
+    display: none;
+  }
+  .comparison {
+    gap: 10px;
+  }
+  .mapscroll {
+    min-height: 495px;
+  }
+}
+@media (max-width: 720px) {
+  .app {
+    --gutter: 16px;
+  }
+  header {
+    gap: 9px;
+    height: 54px;
+    padding: 0 12px;
+  }
+  .crumbs a,
+  .crumbs > svg {
+    display: none;
+  }
+  .tools {
+    gap: 7px;
+  }
+  .demo {
+    font-size: 9px;
+    padding: 4px 6px;
+  }
+  main {
+    padding-top: 23px;
+  }
+  .intro,
+  .pageHeading {
+    display: block;
+  }
+  .app .intro h1,
+  .app h1 {
+    font-size: 29px;
+  }
+  .lead,
+  .dossier .lead {
+    font-size: 14px;
+  }
+  .intro .btn,
+  .pageHeading .btn {
+    margin-top: 16px;
+  }
+  .app .analytics {
+    display: flex;
+    flex-direction: column;
+    margin-top: 20px;
+  }
+  .plot,
+  .summary,
+  .inspector,
+  .marginNote,
+  .proof,
+  .sheet {
+    padding: 16px;
+  }
+  .legend {
+    gap: 12px;
+  }
+  .bars {
+    height: 110px;
+    margin-left: 20px;
+  }
+  .bin {
+    padding: 0 0.7px;
+  }
+  .ticks span {
+    text-indent: -21px;
+  }
+  .tick {
+    font-size: 10px;
+  }
+  .plotIntro {
+    font-size: 11px;
+  }
+  .summary a {
+    height: 39px;
+  }
+  .stripe {
+    margin: 15px 0 5px;
+  }
+  .caseHead,
+  .caseHead .filters,
+  .mapTools,
+  .mapTools .filters {
+    flex-wrap: wrap;
+    gap: 9px;
+  }
+  .caseHead {
+    padding: 15px;
+  }
+  .caseHead .link {
+    display: none;
+  }
+  .caseHead .pick {
+    font-size: 12px;
+  }
+  .caseHead .counter {
+    display: none;
+  }
+  .caseTable,
+  .caseTable tbody {
+    display: block;
+  }
+  .caseTable thead,
+  .caseTable td:nth-child(5) {
+    display: none;
+  }
+  .caseTable tr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 6px;
+    padding: 14px 16px;
+    border-top: 1px solid var(--stroke);
+  }
+  .caseTable td {
+    border: none;
+    padding: 0;
+    height: auto;
+  }
+  .caseTable td:nth-child(2) {
+    grid-column: 1/-1;
+    width: 100%;
+  }
+  .caseTable td:nth-child(3) {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .caseTable td:nth-child(6):before {
+    content: 'Reviewed ';
+    font-size: 12px;
+  }
+  .caseTable td:nth-child(6):after {
+    content: ' UTC';
+    font-size: 12px;
+  }
+  .docket {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .comparison {
+    grid-template-columns: 1fr;
+  }
+  .proof .bar {
+    flex-wrap: wrap;
+  }
+  .checkRow code {
+    display: none;
+  }
+  .inspector {
+    display: block;
+  }
+  .recordRow {
+    display: grid;
+    grid-template-columns: 18px 1fr auto;
+    gap: 7px;
+    padding: 10px;
+  }
+  .recordRow b {
+    grid-column: 2/-1;
+  }
+  .recordRow span {
+    grid-row: 1;
+    grid-column: 3;
+    font-size: 12px;
+  }
+  .recordRow code:last-child {
+    grid-column: 2;
+  }
+  .mapTools {
+    padding: 12px;
+  }
+  .mapTools .filters {
+    flex: 1;
+  }
+  .mapTools .searchbox {
+    flex: 1;
+  }
+  .mapTools .searchbox input {
+    width: 84px;
+  }
+  .mapFoot {
+    padding: 10px;
+  }
+  .trail a {
+    grid-template-columns: 65px 1fr 16px;
+    padding: 9px 0;
+    gap: 5px;
+  }
+  .trail a svg {
+    grid-column: 3;
+    grid-row: 1/3;
+  }
+  .trail a b {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .trail a span {
+    font-size: 12px;
+  }
+  footer {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto !important;
+    transition: none !important;
+    animation: none !important;
+  }
+}
+.checkRow code {
+  white-space: nowrap;
+}
+@media (max-width: 980px) {
+  .app .document article {
+    min-width: 0;
+  }
+  .inspector h3 {
+    margin-bottom: 9px;
+  }
+}
+.jump {
+  display: none;
+}
+.requirement span:first-child {
+  display: inline;
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.requirement .sr {
+  display: block;
+}
+@media (max-width: 980px) {
+  .openSearch .searchCaption {
+    display: block;
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .mapscroll {
+    min-height: 450px;
+  }
+  .inspector .btn {
+    grid-row: 5;
+  }
+}
+@media (max-width: 800px) {
+  .requirement span:first-child {
+    display: block;
+    position: static;
+    clip-path: none;
+    width: auto;
+    height: auto;
+  }
+}
+@media (max-width: 720px) {
+  .app .pageHeading {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+  }
+  .pageHeading .btn {
+    margin-top: 0;
+  }
+  .mapTools {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+  .mapTools .filters {
+    flex-wrap: nowrap;
+  }
+  .mapTools .searchbox input {
+    width: 100%;
+  }
+  .mapTools .seg button {
+    flex: 1;
+    justify-content: center;
+  }
+  .mapTools .focusbtn span {
+    display: inline;
+  }
+  .app .inspector {
+    grid-row: 1;
+  }
+  .inspector .related,
+  .inspector h3,
+  .inspector dl {
+    display: none;
+  }
+  .inspector .kind {
+    margin-bottom: 8px;
+  }
+  .inspector:has(.endpoint) .related,
+  .inspector:has(.endpoint) h3 {
+    display: block;
+  }
+  .inspector .status {
+    margin-top: 7px;
+  }
+  .inspector h2 {
+    font-size: 20px;
+  }
+  .explain {
+    align-items: flex-start;
+    flex-wrap: nowrap;
+  }
+  .explain svg {
+    margin-top: 2px;
+  }
+  .eyebrow {
+    letter-spacing: 0.06em;
+  }
+}
+@media (max-width: 600px) {
+  .catalog {
+    display: none;
+  }
+  .jump {
+    width: 100%;
+    display: flex;
+    height: 42px;
+  }
+  .jump select {
+    flex: 1;
+  }
+  .evidenceGrid {
+    gap: 12px;
+  }
+}
+.legend button.chartTable {
+  display: flex;
+  margin-left: auto;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+}
+.legend button.chartTable:hover {
+  color: var(--brand);
+}
+.intervals :is(th, td) {
+  padding: 0 6px;
+  text-align: right;
+  height: 38px;
+}
+.intervals :is(th, td):first-child {
+  text-align: left;
+}
+.intervals a {
+  min-height: 28px;
+}
+@media (max-width: 500px) {
+  .intervals :is(th, td) {
+    padding: 0 2px;
+    font-size: 11px;
+  }
+  .intervals a {
+    font-size: 11px;
+  }
+}
+@media (max-width: 380px) {
+  .legend {
+    gap: 7px;
+    font-size: 11px;
+  }
+  .legend button {
+    gap: 3px;
+  }
+  .crumbs {
+    font-size: 12px;
+  }
+  .tools {
+    gap: 2px;
+  }
+  .pageHeading .eyebrow {
+    letter-spacing: 0;
+  }
+  .mapTools .focusbtn span {
+    display: none;
+  }
+}
+@media (min-width: 981px) {
+  .conquer .chartTable svg {
+    display: none;
+  }
+  .conquer .chartTable {
+    min-height: 26px;
+  }
+  .conquer .chartTable:hover {
+    text-decoration: underline;
+  }
+}
+/* Compact desktop geometry. Keep text and hit areas readable at native zoom. */
+@media (min-width: 1200px) and (max-width: 1359px) {
+  .conquer:not(.collapsed) {
+    --nav: 192px;
+  }
+  .conquer {
+    --gutter: 3vw;
+    --row: 45px;
+    --radius: 11px;
+  }
+  .conquer.compact {
+    --row: 39px;
+  }
+  .conquer .rail {
+    padding-inline: 13px;
+  }
+  .conquer .logo {
+    height: 69px;
+    font-size: 21px;
+    gap: 9px;
+  }
+  .conquer .mark {
+    width: 26px;
+    height: 26px;
+  }
+  .conquer .navitem {
+    height: 36px;
+    font-size: 12.5px;
+    gap: 10px;
+    padding-inline: 11px;
+  }
+  .conquer .navitem svg {
+    width: 16px;
+    height: 16px;
+  }
+  .conquer .groupName {
+    margin: 23px 11px 9px;
+    font-size: 10px;
+  }
+  .conquer .navgroup:first-child .groupName {
+    margin-top: 16px;
+  }
+  .conquer .saved {
+    margin-top: 20px;
+  }
+  .conquer .saved .groupName {
+    margin-top: 18px;
+  }
+  .conquer header {
+    height: 55px;
+    gap: 16px;
+  }
+  .conquer .crumbs,
+  .conquer .tools {
+    font-size: 12px;
+    gap: 12px;
+  }
+  .conquer .openSearch {
+    width: 165px;
+    height: 30px;
+  }
+  .conquer main {
+    padding-block: 28px;
+  }
+  .conquer .eyebrow {
+    font-size: 10px;
+    margin-bottom: 8px;
+  }
+  .conquer h1 {
+    font-size: 28px;
+  }
+  .conquer .intro h1 {
+    font-size: 34px;
+  }
+  .conquer .lead {
+    font-size: 14px;
+    margin-top: 8px;
+  }
+  .conquer h2 {
+    font-size: 16px;
+  }
+  .conquer .analytics {
+    margin-top: 22px;
+    gap: 18px;
+  }
+  .conquer :is(.plot, .summary, .proof, .marginNote, .inspector) {
+    padding: 19px 21px;
+  }
+  .conquer .bars {
+    height: 112px;
+    margin: 34px 0 24px 26px;
+  }
+  .conquer .stripe {
+    margin: 22px 0 12px;
+    height: 9px;
+  }
+  .conquer .summary a {
+    height: 40px;
+    font-size: 13px;
+  }
+  .conquer .legend,
+  .conquer .plotIntro {
+    font-size: 11.5px;
+  }
+  .conquer :is(.btn, .pick, .link, .openSearch, .searchbox, .seg button) {
+    font-size: 12px;
+  }
+  .conquer .btn {
+    height: 33px;
+    padding-inline: 10px;
+  }
+  .conquer .primary {
+    height: 36px;
+    padding: 0 14px;
+  }
+  .conquer .caseList {
+    margin-top: 19px;
+  }
+  .conquer .caseHead {
+    padding: 15px 20px;
+  }
+  .conquer .pick {
+    height: 31px;
+  }
+  .conquer th {
+    height: 33px;
+  }
+  .conquer table,
+  .conquer .caseTable td:nth-child(2) {
+    font-size: 12.5px;
+  }
+  .conquer .caseTable td:nth-child(2) {
+    width: 39%;
+  }
+  .conquer .status {
+    font-size: 11.5px;
+    padding: 2px 6px;
+  }
+  .conquer .workspace {
+    gap: 14px;
+    margin-top: 20px;
+  }
+  .conquer .mapTools {
+    padding: 10px 14px;
+  }
+  .conquer .mapFoot {
+    padding: 7px 14px;
+  }
+  .conquer .mapscroll {
+    min-height: 416px;
+  }
+  .conquer .map {
+    min-height: 414px;
+  }
+  .conquer .vertex {
+    width: 45px;
+    height: 45px;
+  }
+  .conquer .vertex.decision {
+    width: 52px;
+    height: 52px;
+  }
+  .conquer .vertex strong {
+    font-size: 11.5px;
+    top: calc(100% + 7px);
+  }
+  .conquer .mapLabel {
+    font-size: 10px;
+    top: 13px;
+  }
+  .conquer .inspector .kind {
+    margin-bottom: 13px;
+  }
+  .conquer .inspector h2 {
+    font-size: 20px;
+  }
+  .conquer .inspector p {
+    font-size: 13px;
+    margin: 10px 0 13px;
+  }
+  .conquer .inspector dl div,
+  .conquer .marginNote dl div {
+    font-size: 12px;
+    padding: 5px 0;
+  }
+  .conquer .inspector dl,
+  .conquer .marginNote dl {
+    margin-bottom: 14px;
+  }
+  .conquer .related {
+    margin: 6px 0 14px;
+  }
+  .conquer .related a {
+    min-height: 29px;
+    font-size: 12px;
+  }
+  .conquer .docket {
+    margin: 16px 0 11px;
+    font-size: 12px;
+  }
+  .conquer .document {
+    margin-top: 22px;
+    gap: 18px;
+  }
+  .conquer .document p,
+  .conquer .document .checkRow {
+    font-size: 13px;
+  }
+  .conquer .dossier .lead {
+    font-size: 14.5px;
+  }
+  .conquer .comparison {
+    margin: 14px 0 12px;
+    gap: 12px;
+  }
+  .conquer .comparison a {
+    padding: 13px;
+  }
+  .conquer .comparison .bar {
+    margin-bottom: 10px;
+  }
+  .conquer .comparison strong {
+    font-size: 22px;
+  }
+  .conquer .checkRow {
+    padding: 11px 0;
+  }
+  .conquer article > h2 {
+    margin: 21px 0 8px;
+  }
+  .conquer .trailHead {
+    margin: 21px 0 10px;
+  }
+  .conquer .history a {
+    padding: 6px 0;
+    font-size: 12px;
+  }
+  .conquer .history code {
+    font-size: 11px;
+  }
+}
+@media (min-width: 1200px) and (max-width: 1359px) {
+  .conquer .inspector .kind {
+    margin-bottom: 11px;
+  }
+  .conquer .inspector dl {
+    margin-bottom: 10px;
+  }
+  .conquer .document .checkRow p {
+    font-size: 12.5px;
+  }
+  .conquer .checkRow {
+    gap: 10px;
+  }
+  .conquer .checkRow code {
+    font-size: 11px;
+  }
+  .conquer .legend button {
+    height: 24px;
+    min-height: 24px;
+  }
+  .conquer .bars {
+    margin-bottom: 22px;
+  }
+  .conquer .annotation {
+    top: -30px;
+    padding: 3px 8px;
+  }
+  .conquer .identity {
+    padding-block: 15px;
+  }
+}

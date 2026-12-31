@@ -1,0 +1,760 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Conquer · Design and validation</title><style>* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  color: #191f31;
+  background: #fafbfe;
+  font:
+    16px/1.65 system-ui,
+    sans-serif;
+}
+header {
+  background: #171b2e;
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+nav,
+main {
+  max-width: 1072px;
+  padding: 0 24px;
+  margin: auto;
+}
+nav {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  min-height: 60px;
+  white-space: nowrap;
+  overflow-x: auto;
+}
+nav strong {
+  font-size: 21px;
+  color: white;
+  letter-spacing: -0.05em;
+  margin-right: auto;
+}
+nav a {
+  font-size: 14px;
+  color: #e3e3fc;
+  text-decoration: none;
+}
+nav a:hover {
+  text-decoration: underline;
+}
+section,
+.hero {
+  padding: 40px 0;
+  border-bottom: 1px solid #d6dae7;
+  scroll-margin-top: 58px;
+}
+h1,
+h2,
+h3 {
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+}
+h1 {
+  font-size: 34px;
+  margin: 6px 0 16px;
+}
+h2 {
+  font-size: 24px;
+  margin: 38px 0 15px;
+}
+h3 {
+  font-size: 19px;
+  margin: 25px 0 10px;
+}
+p,
+li {
+  max-width: 80ch;
+}
+li {
+  margin: 10px 0;
+}
+a,
+small {
+  color: #5145ce;
+  text-underline-offset: 3px;
+}
+small {
+  font-weight: 650;
+  letter-spacing: 0.1em;
+}
+.hero h1 {
+  font-size: clamp(35px, 5vw, 54px);
+}
+.hero p {
+  font-size: 18px;
+  color: #596377;
+}
+.hero img {
+  max-width: 100%;
+  border-radius: 14px;
+  border: 1px solid #d6dae7;
+  margin-top: 12px;
+}
+.scroll {
+  overflow: auto;
+}
+table {
+  width: 100%;
+  border-spacing: 0;
+  border: 1px solid #dde2eb;
+  border-radius: 8px;
+  overflow: hidden;
+  font-size: 14px;
+  min-width: 680px;
+  background: white;
+}
+td,
+th {
+  padding: 12px;
+  text-align: left;
+  vertical-align: top;
+}
+th {
+  background: #eeedff;
+  font-weight: 600;
+}
+td {
+  border-top: 1px solid #dde2eb;
+}
+td:first-child {
+  min-width: 125px;
+  font-weight: 550;
+}
+code {
+  font-size: 13px;
+}
+@media print {
+  header,
+  .hero {
+    display: none;
+  }
+  .scroll {
+    overflow: visible;
+  }
+  table {
+    font-size: 10px;
+    min-width: 0;
+  }
+  td,
+  th {
+    padding: 5px;
+  }
+  tr,
+  h2,
+  h3 {
+    break-inside: avoid;
+  }
+  section {
+    break-before: page;
+  }
+}
+</style></head><body><header><nav><strong>Conquer</strong><a href="#DESIGN">Design</a><a href="#ATLAS">Research</a><a href="#VALIDATION">Validation</a><a href="#DIRECTION">Visual brief</a><a href="conquer.html">Open Conquer ↗</a></nav></header><main><div class="hero"><small>DEMO DATA &nbsp; / &nbsp; Conquer</small><h1>Incident review</h1><p>Trace a decision from the recorded effect to the original receipt.</p><a href="conquer.html?theme=light#/investigation/E-026"><img src="captures/final/light-map-1280x800.png" alt="Conquer record map with delivery selected. Open the interactive prototype."></a></div><section id="DESIGN"><h1>Conquer · Incident archive</h1>
+<p><a href="conquer.html">Open Conquer</a> · <a href="#DIRECTION">Visual brief</a> · <a href="#ATLAS">Research</a> · <a href="#VALIDATION">Checks and usability plan</a></p>
+<p>Wiz’s published graph gives its most saturated action to a selected record, while its public site reserves visual space for a statement of purpose. Linear shows how a quiet shell can keep a long list understandable. The annotated Sentry example makes the relevant detail easy to locate. <a href="#ATLAS">Source-by-source observations and limitations</a> separate public pages, screenshot evidence and vendor documentation.</p>
+<p><strong>Design decision.</strong> Use a strong name and short account of the incident at entry. Then give the records the most space. Conquer combines labeled navigation, a white or charcoal workspace, and a bounded evidence diagram. The folded mark is original. Nothing moves to imply a live connection.</p>
+<p><strong>Boundary.</strong> Conquer is a read-only archive. All people, organizations, decisions and team changes are fictional. Coverage measures documentation. The interface works offline and has no event subscriptions.</p>
+<h2>Archive views</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Screen</th>
+<th>Light</th>
+<th>Dark</th>
+<th>Tablet</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Overview</td>
+<td><a href="captures/final/light-overview-1440x900.png">Summary</a></td>
+<td><a href="captures/final/dark-overview-1440x900.png">Summary</a></td>
+<td><a href="captures/final/light-overview-820x1180.png">Summary</a></td>
+</tr>
+<tr>
+<td>Orchestration</td>
+<td><a href="captures/orchestration/hierarchy.png">Hierarchy</a></td>
+<td><a href="captures/orchestration/dark.png">New helper</a></td>
+<td><a href="captures/orchestration/tablet.png">Hierarchy</a></td>
+</tr>
+<tr>
+<td>Asset Graph</td>
+<td><a href="captures/final/light-assets-1440x900.png">Collections</a></td>
+<td><a href="captures/final/dark-assets-1440x900.png">Collections</a></td>
+<td><a href="captures/final/light-assets-820x1180.png">Collections</a></td>
+</tr>
+<tr>
+<td>Investigation</td>
+<td><a href="captures/final/light-map-1440x900.png">Records</a></td>
+<td><a href="captures/final/dark-map-1440x900.png">Records</a></td>
+<td><a href="captures/final/light-map-820x1180.png">Records</a></td>
+</tr>
+<tr>
+<td>Case detail</td>
+<td><a href="captures/final/light-case-1440x900.png">Decision</a></td>
+<td><a href="captures/final/dark-case-1440x900.png">Decision</a></td>
+<td><a href="captures/final/light-case-820x1180.png">Decision</a></td>
+</tr>
+</tbody></table></div>
+<h2>Reading order and navigation</h2>
+<p>At five seconds the headline and summary should convey the incident and the two incomplete cases. At thirty seconds the reader should be able to name the reviewer and distinguish a pending decision from a missing record. Within two minutes they should be able to reconcile the two workspace labels, receipt and absence of read or deletion evidence.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Page</th>
+<th>Primary question</th>
+<th>Main interaction</th>
+<th>Source or return</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><a href="conquer.html#/overview">Overview</a></td>
+<td>What merits attention in this archive?</td>
+<td>Investigate delivery</td>
+<td>Opens the decision in the diagram. Status rows open a filtered case register.</td>
+</tr>
+<tr>
+<td><a href="conquer.html#/orchestration">Orchestration</a></td>
+<td>Who handles each part of the archive review?</td>
+<td>Select a role to pause the demo</td>
+<td>Follow its parent link or select a timestamped entry in Team changes to revisit that moment.</td>
+</tr>
+<tr>
+<td><a href="conquer.html#/asset-graph">Asset Graph</a></td>
+<td>Which collection and case contain this document?</td>
+<td>Search by path, ID, reviewer or title</td>
+<td>Select <a href="conquer.html#/asset-graph/Statements">Statements</a>, choose <a href="conquer.html#/asset-graph/ST-2048"><code>/statements/monthly</code></a> and open its case from the panel.</td>
+</tr>
+<tr>
+<td><a href="conquer.html#/investigation/E-026">Investigation</a></td>
+<td>Which records support this delivery decision?</td>
+<td>Select a record or link</td>
+<td>The inspector links to the redacted extract. A <a href="conquer.html#/investigation/L-05">relationship</a> identifies both endpoints. List preserves the same selection.</td>
+</tr>
+<tr>
+<td><a href="conquer.html#/activity?from=13:30">Activity</a></td>
+<td>When did the archive index receive entries?</td>
+<td>Choose a five-minute interval and entry</td>
+<td>Inspect the stored fields and UTC time. View is separate from case history.</td>
+</tr>
+<tr>
+<td><a href="conquer.html#/coverage">Coverage</a></td>
+<td>Which required documents are absent?</td>
+<td>Filter to Missing and open a cell</td>
+<td>The dialog explains the state and links to the record or review note. CSV contains filtered rows.</td>
+</tr>
+<tr>
+<td><a href="conquer.html#/evidence/E-022">Evidence</a></td>
+<td>Where do the source fields agree and differ?</td>
+<td>Compare two extracts, then read the journal</td>
+<td>A record ID returns to its map position.</td>
+</tr>
+<tr>
+<td><a href="conquer.html#/cases">Cases</a></td>
+<td>Which reviews have a decision?</td>
+<td>Sort, search or filter, then open a title</td>
+<td><a href="conquer.html#/cases/IR-284">IR-284</a> opens the signed-off delivery decision. <a href="conquer.html#/cases/IR-281">IR-281</a> explains rejection. The other cases are abbreviated review notes.</td>
+</tr>
+<tr>
+<td><a href="conquer.html#/report">Report</a></td>
+<td>Which effects have support?</td>
+<td>Read decision or print</td>
+<td>Three verified decisions. Coverage link and limitations remain separate from conclusions.</td>
+</tr>
+</tbody></table></div>
+<p>Asset Graph indexes the five collections in this offline archive. The case register lists all decisions. Investigation traces the evidence for one decision. Orchestration illustrates the division of work on that case. Its scripted events never change the archive.</p>
+<h2>Screen layout</h2>
+<p>At 1440 × 900 the left rail takes 216 px and the top bar takes 62 px. Main padding is 32 px above and 3vw on each side. The overview headline has one 40 px primary action, then a 26 px gap before a 2.1 to 1 chart/summary row and 22 px before the case register. The status ribbon shows proportion. Labels below it give exact counts and filter links. The upper summary and the first case remain visible together.</p>
+<p>Orchestration arranges the coordinator, three agents and up to six sub-agents in three columns. The selected branch leads to a description, parent link and time in the side panel. A scrollable change history keeps the playback controls in reach. A newly created helper gets a New label. A <a href="captures/orchestration/deleted.png">removed helper</a> leaves a dashed outline for one step. The <a href="captures/orchestration/list.png">list</a> keeps role names, descriptions and state words together. On <a href="captures/orchestration/phone.png">phones</a>, the timeline sits above an indented tree. Back to team restores focus to the selected role.</p>
+<p>Asset Graph puts each fictional endpoint path inside an equal-sized bubble. Paths with a common prefix form a cluster. The canvas has no group headings or connector lines. A separate legend names the five collections. Hover over a legend entry or focus it to highlight its bubbles. Select it to see the collection in the panel. Selecting a bubble shows its local record without making a network request. Graph and List preserve the same selection. On <a href="captures/final/light-assets-390x844.png">phones</a>, the legend appears above the plot and clusters use a taller arrangement.</p>
+<p>Investigation starts its diagram around y=184. The 16 px gap separates a roughly 764 px canvas and a 358 px inspector. The inspector width is clamped between 294 and 358 px at 25vw. Four columns sit at 13%, 38%, 63% and 87%. Centers use the same normalized positions as the cubic curves. The map uses a 17 px dot pitch, 1.55 px ordinary links, 2 px selected links, 26 px focusable midpoint targets, 50 px symbols and a 58 px decision. The main panel has a 600 px diagram floor and local scroll. Zoom changes spacing, keeping text readable. At 1600 the extra width belongs to the canvas. At 1280 px the approved compact desktop layout has a 192 px rail, 55 px header, 38.4 px side gutters, 14 px gap, 320 px inspector and about 677 px for the diagram. The overview title is 34 px, other titles are 28 px, section headings are 16 px and default rows are 45 px.</p>
+<p>From 1200 through 1359 the compact desktop rules apply. From 1101 through 1199 the fallback rail is 194 px. At 1100 and below a menu replaces it. At 980 and below the inspector moves underneath, and case metadata follows the article. At 820 the canvas and inspector fit with the evidence action visible. At 720 and below the inspector precedes the list, label/value pairs replace wide ledger rows and extracts stack. Below 650 initial investigation is List unless Map is explicit. At 600 the evidence index becomes a native select. No diagram is required to reach a record. The desktop rail can also collapse on demand.</p>
+<h2>Type, space and color</h2>
+<p>Geist Variable has a tall lowercase, compact widths, tabular figures and a useful middle weight for small table text. The same names can move between map, paragraph and table without changing family. IBM Plex Mono separates IDs, precise times and preserved fields, keeping the register easy to scan. The photographs of other interfaces were never used to assign their fonts. Compared with the public Wiz heading/body pairing, this approach spends the second font on exact values, keeping small labels visually continuous.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Role</th>
+<th>Size and line height in px</th>
+<th>Weight</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Entry title, page title</td>
+<td>38/46, 32/39, phone 29/35</td>
+<td>630, 625</td>
+</tr>
+<tr>
+<td>Inspector, section, small heading</td>
+<td>22/27, 18/22, 14/17</td>
+<td>625</td>
+</tr>
+<tr>
+<td>Dossier summary and reading text</td>
+<td>16/26 and 14/22</td>
+<td>400</td>
+</tr>
+<tr>
+<td>Table title, body, labels</td>
+<td>13.5/20, 13/20, 12/18</td>
+<td>550, 400, 540</td>
+</tr>
+<tr>
+<td>Chart and map captions</td>
+<td>11–12/17</td>
+<td>400–600</td>
+</tr>
+<tr>
+<td>Technical values</td>
+<td>12/18.6 Plex, 11/17 for secondary IDs</td>
+<td>400</td>
+</tr>
+</tbody></table></div>
+<p>Start spacing at four pixels. Use 8–12 for controls, 16–24 for groups and 32 for main separation. Desktop table rows are 51 px or 41 px compact. A 37 px header distinguishes column labels from values. White space groups sections inside the dossier. One-pixel rules separate adjacent records. Panels have 12 px corners, controls 7 px. Small shadows indicate selection or elevation. Icons are simple 15–18 px outlines with 1.75 px strokes. The illustration budget is zero inside the archive.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>CSS token</th>
+<th>Light</th>
+<th>Dark</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>base / panel / well</td>
+<td>#F8F9FC / #FFFFFF / #F3F5F9</td>
+<td>#111420 / #1A1F2E / #22283A</td>
+<td>Shell, reading surface, grouped fields</td>
+</tr>
+<tr>
+<td>ink / sub</td>
+<td>#191F31 / #596377</td>
+<td>#F1F3FC / #ABB6CC</td>
+<td>Headings and supporting text</td>
+</tr>
+<tr>
+<td>stroke / quiet / edge</td>
+<td>#DDE2EB / #E9ECF2 / #838CA1</td>
+<td>#333C52 / #2B3347 / #8490AC</td>
+<td>Separators, row rules, meaningful connectors</td>
+</tr>
+<tr>
+<td>rail / railText</td>
+<td>#171B2E / #C1C6D9</td>
+<td>#0D101C / #C1C6D9</td>
+<td>Persistent context</td>
+</tr>
+<tr>
+<td>brand / tint / focus</td>
+<td>#5145CE / #EEEDFF / #6955EA</td>
+<td>#B4AAFF / #332E58 / #C8BCFF</td>
+<td>Links, selection and keyboard focus</td>
+</tr>
+<tr>
+<td>action / on / hover</td>
+<td>#5849DD / #FFFFFF / #4234B8</td>
+<td>#B6ABFF / #18132F / #C8BFFF</td>
+<td>Primary control</td>
+</tr>
+<tr>
+<td>green / purple</td>
+<td>#087455 / #6642BF</td>
+<td>#63DBBA / #C3A3FF</td>
+<td>Verified with check or candidate with dotted circle</td>
+</tr>
+<tr>
+<td>amber / sub / red</td>
+<td>#99530A / #596377 / #B63449</td>
+<td>#FFBD75 / #ABB6CC / #FF909C</td>
+<td>Incomplete with slash, rejected with cross, reserved error</td>
+</tr>
+<tr>
+<td>blue</td>
+<td>#245FB8</td>
+<td>#8EBEFF</td>
+<td>Source document</td>
+</tr>
+<tr>
+<td>c1 / c2 / c3</td>
+<td>#5851D7 / #8584EF / #31988D</td>
+<td>#8B82F4 / #B5BBFF / #54BBAE</td>
+<td>Register, delivery and review boundaries. Light chart fills use #8B8CF7 and #79CEC3 for delivery and review.</td>
+</tr>
+</tbody></table></div>
+<p>Asset Graph uses violet for Statements, blue for Billing, ochre for Retention, green for Payments and berry (#AA3875 light, #F795CA dark) for Notifications. The legend repeats each cluster’s icon and color alongside its name. A solid fill and double ring identify the selected bubble. Filtering to one collection centers its bubbles. <a href="src/asset-graph.css">Cluster styles</a> define the colors and phone layout.</p>
+<p>In Investigation the keys denote record kind. Blue document, purple layers, green stamp and ochre clipboard distinguish source, check, decision and follow-up. The named status badge carries the decision. A patterned dot or a green node alone cannot assert a conclusion. <a href="src/style.css">Actual CSS</a> and <a href="review/contrast.csv">measured contrast</a> accompany the table.</p>
+<h2>Interaction and accessibility contract</h2>
+<p>Hover adds a subtle surface or underline. Selection changes the fill and ring, current attribute, object label and inspector. Keyboard focus uses a two-pixel outline and three-pixel gap. The skip link goes to main. Tab reaches navigation, controls, diagram targets and links. Enter activates links, Space toggles buttons. Cmd/Ctrl K searches page names, cases, asset IDs and evidence. Escape closes native dialogs. The histogram uses left/right keys over one tab stop. A table control supplies all 36 intervals with counted links when direct bars are too small. The graph’s list names both ends of each relationship. No task requires dragging or reacting within a time limit. Orchestration opens at change 7 of 15 and advances every 4.8 seconds until the final change. Selecting a role or leaving the tab pauses playback. The range control supports arrow keys, Home and End. With reduced motion enabled, playback starts paused.</p>
+<p>Controls have accessible names, table headers expose sort state and the inspector uses a polite live region. A no-match view offers reset and hides the previous selection. Bad record IDs lead back to a safe index. This offline file has no streaming, loading or reconnect cycle. A read-only archive browser should retain the last dated snapshot if a replacement fails, explicitly name the failure and never silently update a historical view. This is a design constraint for readers, not a feature claim. Target WCAG 2.2 AA. Manual assistive-technology work remains in <a href="#VALIDATION">validation</a>.</p>
+<h2>Record contract and visual provenance</h2>
+<p>The archive uses <a href="src/records.ts">fixed records</a>. <a href="src/Orchestration.tsx">Orchestration</a> holds a separate sequence of 15 illustrated changes. All values are synthetic. Snapshot time is 18 December 2026 at 15:00 UTC. Selection, playback, display preferences and filters leave the source records unchanged. CSV files are prefixed DEMO and print retains the data label.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Visual question</th>
+<th>Required data and calculation</th>
+<th>Open the source</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>When was the archive busiest?</td>
+<td>36 five-minute bins over [12:00,15:00). Each holds three counts. The fixture expands to 385 indexed entries with ID, UTC time, bucket, source and event name. The peak is 24 entries in [13:30,13:35).</td>
+<td>Select a bin, then an entry. Activity sorts by descending time, breaking ties on ID. A timestamp denotes indexing.</td>
+</tr>
+<tr>
+<td>How many cases meet each disposition?</td>
+<td>Count case IDs grouped by the single state. 3 verified, 4 candidate, 2 incomplete, 3 rejected. The stripe denominator is 12. Recent cases shows at most six.</td>
+<td>Select the state then a case title. Each case stores its collection, reviewer, time, record, summary and note.</td>
+</tr>
+<tr>
+<td>Who was on the review team at a given moment?</td>
+<td>Count the coordinator, three agents and each sub-agent present at the selected step. Working, Waiting and Done total the team size. A deleted role leaves the count immediately. The timeline shows sequence, with equal space per change.</td>
+<td>Select a change for its UTC time, role, parent and state. Step forward to see the next change.</td>
+</tr>
+<tr>
+<td>Which documents belong together?</td>
+<td>Take one primary document per case and group the 12 endpoint labels by collection. Each bubble counts once. The legend and archive summary are outside the plot.</td>
+<td>Select a document and follow the panel link to its case.</td>
+</tr>
+<tr>
+<td>What supports the conclusion?</td>
+<td>Eight named records with kind, author, record time, fields, explanation and coordinates. Eight directed references store two record IDs through node references, label and explanation. The relation has no independent timestamp or reviewer.</td>
+<td>A midpoint opens both endpoint references. Focus keeps direct neighbors. Search matches name, identifier, kind and recorder. Counts reflect the displayed subset.</td>
+</tr>
+<tr>
+<td>What changed between registers?</td>
+<td>E-021 and E-022 share ST-2048 but differ on workspace. E-023 independently lists D-882. E-024 and E-025 are review checks. E-026 is the recorded decision. E-027 and E-028 limit follow-up.</td>
+<td>Compare the two workspaces and open the journal. Record history links each timestamp to its own extract. No inference of document opening.</td>
+</tr>
+<tr>
+<td>What is missing?</td>
+<td>Twelve cases × four document types. Nine follow-ups are inapplicable. 28 present, 9 pending and 2 missing give 39 required entries. In this fixture, the documentation matrix is derived from case state and one exception for pending recall. The denominator remains global when filtered.</td>
+<td>Open a cell for its reason and source or review note. A missing item has no fabricated extract.</td>
+</tr>
+<tr>
+<td>What belongs in the report?</td>
+<td>Filter the case list to Verified. Two abbreviated cases have review notes only. A case decision is supplied data, never inferred from color or a count.</td>
+<td>Read decision opens the linked case.</td>
+</tr>
+</tbody></table></div>
+<p>Investigation covers one packet. Asset Graph covers the 12 primary documents in the archive. For a larger archive use an index before a diagram, expand one group at a time, show displayed versus available counts and preserve the reader’s list cursor. This larger-data behavior has not been built or benchmarked.</p>
+<h2>Implementation rationale</h2>
+<p>React renders the archive from typed records and the current selection. Vite bundles the offline viewer. Lucide supplies compact outline icons. TanStack Table owns case sorting and column state. Native select, dialog, links and buttons support desktop and phone interaction. The eight-record diagram uses HTML targets above SVG paths sharing percentage coordinates. A full graph engine would add little to this fixed layout. CSS bars retain a real anchor for every interval. A small packaging script inlines the compiled JS, CSS and Latin font files into a single HTML file. There is no remote server state to synchronize. Theme and row density are stored locally. Browser history and hash links identify records and activity intervals. A browser reload resets transient search, sort and zoom.</p>
+</section><section id="ATLAS"><h1>Reference atlas</h1>
+<p>The strongest lesson from this set is how far a little emphasis travels. The brand pages spend it on a headline. The most useful product images spend it on one selected object, value or time interval. Conquer uses a strong masthead in the archive and gives the same attention to two fields in the record comparison.</p>
+<h2>Inspection log</h2>
+<p>All 25 supplied URLs opened, including the two different Wiz graph images. Some direct images had no text representation in the web reader. We retrieved those image files separately and inspected the renders. No requested source remained unread. The links below include the extra Linear figures and Wiz public stylesheets used for inspection. No private product session, model inference about libraries, third-party redesign or example image was used as application content. A screenshot establishes appearance at one moment. It does not show measured ease of use. Direct CDN images are attributed as supplied, without claiming their authorship was independently established.</p>
+<h3>Public pages and authored commentary</h3>
+<ul>
+<li><a href="https://www.wiz.io/">Wiz home</a>. A large two-line left heading highlights one blue word above body copy and a rounded blue action. Generous white space separates it from fine, blue line illustration with a small pink highlight. Very few data marks. <strong>Adapt</strong> a single strong sentence and action. <strong>Limit</strong> this much illustration would crowd a record viewer.</li>
+<li><a href="https://www.wiz.io/solutions/red-agent">Wiz Red Agent</a>. A small blue label, dark compact headline, short paragraph and form face a shaded blue figure with small warm accents. The next darker section cuts horizontally across the page. Sparse, promotional composition. <strong>Adapt</strong> the sharp shift in visual weight between entry and reading. <strong>Limit</strong> a character would draw attention away from the selected record.</li>
+<li><a href="https://www.wiz.io/blog/the-magic-of-branding">Wiz brand article</a>. The author describes optimism, confidence and playfulness as explicit brand choices. The render uses a broad heading, author line, substantial margins and blue figure next to a small contents rail. <strong>Adapt</strong> the calm tone and margin for orientation. <strong>Limit</strong> its long line lengths suit a hero more than a timeline.</li>
+<li><a href="https://www.wiz.io/_next/static/immutable/chunks/210ilavwg9kqp.css">Public stylesheet</a> and <a href="https://www.wiz.io/_next/static/immutable/chunks/29gkjz9o9_ubp.css">font definitions</a>. Public style variables assign Poppins to headings, DM Sans to body and interface text, and Crimson Pro to serif/display. The site defines primary blue <code>#0254EC</code>, primary pink <code>#FFC6F8</code>, dark gray <code>#25242F</code> and pale blue surfaces. These are tokens. The sampled home heading actually computed to the softer <code>#393F49</code>. <strong>No Portal font attribution</strong> follows from this.</li>
+<li><a href="https://projectdiscovery.io/">ProjectDiscovery home, hero</a>. A short white sans heading with an italic word, restrained actions and logo bands balance a large textured graphic on near black. Large margins separate the headline and dense texture. <strong>Adapt</strong> its obvious focal point. <strong>Limit</strong> texture would be confused with real data.</li>
+<li><strong>Asset map demonstration on the same page.</strong> A compact tool strip sits above a multicolor constellation with a few red-ringed callouts. An inventory total and tight dot distribution occupy the right margin. Tiny labels rely on spare surrounding space. <strong>Adapt</strong> the pairing of a selected item with a bounded total. <strong>Limit</strong> visual proximity among dots has no evident unit.</li>
+<li><strong>Path demonstration on the same page, two scroll positions.</strong> Fine low-contrast curves span labeled vertical bands with small monospaced captions. Numbered red points correspond to a compact inset. The lower crop shows many receding unlabeled curves. <strong>Adapt</strong> the single emphasized relationship. <strong>Limit</strong> large portions cannot be read individually. Both demonstrations are marketing renders.</li>
+</ul>
+<h3>Published product images</h3>
+<ul>
+<li><a href="https://www.datocms-assets.com/75231/1774271595-red-agent-blog.png?fm=webp">Wiz graph with selected record</a>. A white dotted canvas supports thin, gently curved relationships. Small circular icons in orange, blue, purple, green and red have tight sans captions. A floating detail panel and saturated blue action command the right side. Top controls group table and graph. <strong>Adapt</strong> selection plus nearby details. <strong>Limit</strong> floating details hide links. Conquer reserves a separate column.</li>
+<li><a href="https://www.datocms-assets.com/75231/1729872898-f7a16c2a-d2f3-4564-a708-ff7c0fefef06.png?fm=webp">Wiz graph with navigation</a>. The large globe leads to a central blue junction, then smaller colored categories. A compact icon-and-caption rail, table/graph switch, small result count and wide white gaps frame the graph. <strong>Adapt</strong> the explicit result count. <strong>Limit</strong> clipped identifiers are insufficient for exact comparisons.</li>
+<li><a href="https://pentagi.com/images/product/ee-flow.webp">PentAGI flow</a>. Dense black workspace with narrow icon rails around two equal panes. Small white sans labels, blue bars, green checks and a few code accents divide long prose from a short list. <strong>Adapt</strong> the compact list beside detail. <strong>Limit</strong> repeated text and tiny labels give the reader two places to scan.</li>
+<li><a href="https://docs.xbow.com/console/assets/images/assessment-running.png">XBOW status panel</a>. A large state label and two outlined controls top a white card. A thin gray progress track separates them from five generously spaced rows with dark values and a monospaced time. <strong>Adapt</strong> aligned property/value pairs. <strong>Limit</strong> the visible bar has no numerical denominator.</li>
+</ul>
+<h3>Documentation and vendor claims</h3>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Source</th>
+<th>What was described</th>
+<th>Judgment for incident records</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><a href="https://docs.xbow.com/console/how-to/monitor-assessment/">XBOW monitoring</a></td>
+<td>An interruption has a displayed reason.</td>
+<td>Explain why a record is missing at the point of review.</td>
+</tr>
+<tr>
+<td><a href="https://docs.xbow.com/console/how-to/explore-and-fix-results/">XBOW results</a></td>
+<td>External work status is shown separately.</td>
+<td>Keep delivery confirmation and recall disposition separate.</td>
+</tr>
+<tr>
+<td><a href="https://escape.tech/docs/ai-pentesting/proof-of-exploit/">Escape documentation</a></td>
+<td>The summary and issue sections serve different reading levels.</td>
+<td>Keep report text short and link the underlying record.</td>
+</tr>
+<tr>
+<td><a href="https://pentagi.com/docs/features/flows/">PentAGI flow docs</a></td>
+<td>Different editions organize views as panels or tabs.</td>
+<td>Use one record selection across layouts.</td>
+</tr>
+<tr>
+<td><a href="https://pentagi.com/docs/features/knowledge-graph/">PentAGI graph docs</a></td>
+<td>Selecting a node exposes its properties and connections. The graph interpretation warrants checking.</td>
+<td>Give a relationship explicit provenance and its own list entry.</td>
+</tr>
+<tr>
+<td><a href="https://www.strix.ai/blog/introducing-the-new-strix-platform">Strix launch post</a></td>
+<td>A vendor describes organization-wide analytics over time.</td>
+<td>One fixed archive cannot establish a trend across periods.</td>
+</tr>
+</tbody></table></div>
+<h2>Visual references for read-only record review</h2>
+<p>All five supplied references opened. Six images were inspected as local previews at 1,320 px wide. The web reader returned no viewable images for the direct links, so the originals were fetched separately. No supplied URL went unread. Only the two linked figures from <a href="https://linear.app/now/behind-the-latest-design-refresh">Linear’s design article</a> were inspected. These are static views. They do not establish interaction behavior, measured contrast, or typeface names.</p>
+<h3><a href="https://www.datocms-assets.com/115132/1771940896-2-1_insights-dashboard_beige.png">Insights dashboard</a></h3>
+<p><strong>Observed.</strong> The large net cashflow figure anchors a column of short explanations beside six monthly bars and overlaid lines. A selected date range spans the top. Dark sans-serif numbers, muted labels, wide gutters and a narrow navigation rail keep the white surface moderately dense. Lavender and navy bars meet at zero. The line shifts from blue to pink below it.</p>
+<p><strong>Judgment.</strong> Place a short record summary beside the dated events it describes. Overlapping series and gradients make individual values difficult to trace.</p>
+<h3><a href="https://webassets.linear.app/images/ornj730p/production/b6d6be14c96978b10553cfb9205be1065087e793-3904x2720.png?auto=format&amp;dpr=2&amp;q=95">Linear sidebar comparison</a></h3>
+<p><strong>Observed.</strong> Two near-black sidebars show Inbox selected. The right version uses smaller icons, brighter text on the selected row, quieter inactive sans-serif labels and more space between groups. Indentation and folder symbols organize a short hierarchy. Uppercase annotations sit outside the interface.</p>
+<p><strong>Judgment.</strong> Use a single shaded row to keep the current collection apparent. Very dim secondary labels can resemble disabled destinations.</p>
+<h3><a href="https://webassets.linear.app/images/ornj730p/production/67561baa677fbc429d94edd080e95aecabb6bae2-3904x2720.png?auto=format&amp;dpr=2&amp;q=95">Linear interface comparison</a></h3>
+<p><strong>Observed.</strong> Overlapping dark crops contrast separate pills and round icon buttons on the left with labeled Filter and Display controls above a single segmented strip on the right. A larger sans-serif heading introduces evenly spaced, medium-density rows. Colored dots precede names and counts align at the far edge. The image fades toward the bottom.</p>
+<p><strong>Judgment.</strong> Align record counts in a fixed column and keep view controls together. The fade prevents judging lower-row legibility.</p>
+<h3><a href="https://cslswue7zohm4cat.public.blob.vercel-storage.com/us_okE0-diagram.png">Annotated issue detail</a></h3>
+<p><strong>Observed.</strong> A bold error title and counts sit above a compact histogram and a wide, line-numbered detail pane. A narrow activity column runs down the right. Small sans-serif metadata contrasts with monospaced excerpts. Tight rows and thin dividers fit dense content on white. Blue dashed and green outlines correspond to external figure labels.</p>
+<p><strong>Judgment.</strong> Keep first and last timestamps visible beside the selected record. The prominent editing controls would imply permissions a read-only reviewer lacks.</p>
+<h3><a href="https://assets.vercel.com/image/upload/contentful/image/e5382hct74si/6QnZNFlD5h2iq73MeLjXyx/aeb01f4f502bcb6ee26ae911ad09795b/Top_Paths_-_DARK.jpg">Vercel Top Paths</a></h3>
+<p><strong>Observed.</strong> Nine tightly spaced blue bars descend on black beneath a short sans-serif heading and metric tabs. Monospaced labels share a left edge and extend beyond shorter fills. Exact MB values sit in a separate right-aligned column. Generous outer margins frame the dense ranking.</p>
+<p><strong>Judgment.</strong> Pair category counts with bars to support quick comparisons. Text crossing two backgrounds needs sufficient contrast on both.</p>
+<h3><a href="https://web-assets.dd-static.net/42588/1776293433-dashboards-monitors-at-scale-model_dashboard.png?disable=upscale&amp;dpr=4&amp;fit=bounds&amp;format=auto&amp;quality=75&amp;width=1026">Datadog Kubernetes overview</a></h3>
+<p><strong>Observed.</strong> Oversized dark totals draw the eye near the center-left. Four close-set columns beneath a filter row combine white tiles, blue headings, small sans-serif captions, colored time series and a compact event list. Green, purple and orange values sit beside matching plots. Some labels are truncated.</p>
+<p><strong>Judgment.</strong> Pair one total with its time window and trend. Repeating large values across the page competes with the record text and leaves little room for complete names.</p>
+<h2>Standards and observability documentation</h2>
+<p>All six pages opened successfully. The observations reflect the relevant sections reviewed. The design choices apply to a standalone viewer of synthetic records.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Source</th>
+<th>Documented behavior or guidance</th>
+<th>Design choice</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><a href="https://docs.temporal.io/web-ui">Temporal Web UI</a></td>
+<td>A local history import displays events without replaying workflow code or creating an execution.</td>
+<td>Label the history as a recorded snapshot. Opening an event only reveals its fields.</td>
+</tr>
+<tr>
+<td><a href="https://langfuse.com/docs/metrics/features/custom-dashboards">Langfuse custom dashboards</a></td>
+<td>The error-rate example counts errors within the same population used for the denominator.</td>
+<td>Show the affected count and filtered total together. Display “No records” when the total is zero.</td>
+</tr>
+<tr>
+<td><a href="https://arize.com/docs/phoenix/tracing/how-to-tracing/setup-tracing">Arize Phoenix tracing</a></td>
+<td>A trace groups operations in a tree of spans. Each span’s kind determines which details Phoenix shows.</td>
+<td>Preserve parent relationships in the event list. Show only the fields relevant to the selected event type.</td>
+</tr>
+<tr>
+<td><a href="https://grafana.com/docs/grafana/latest/visualizations/dashboards/build-dashboards/best-practices/">Grafana dashboard best practices</a></td>
+<td>Grafana describes a hierarchy of dashboards that lets readers move from an overview into finer detail.</td>
+<td>Let readers open the records behind a summary count and return with their filters intact.</td>
+</tr>
+<tr>
+<td><a href="https://www.w3.org/TR/wcag/">W3C WCAG 2.2</a></td>
+<td>Success criterion 1.4.1 requires a visual cue beyond color when conveying information.</td>
+<td>Write the status on each row and visibly label the selected record, even when color also marks it.</td>
+</tr>
+<tr>
+<td><a href="https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html">OWASP Logging Cheat Sheet</a></td>
+<td>OWASP advises against directly recording passwords and access tokens in logs.</td>
+<td>Omit sensitive fields before packaging sample records. Use a fixed redaction label where the omission matters.</td>
+</tr>
+</tbody></table></div>
+</section><section id="VALIDATION"><h1>Conquer · Validation</h1>
+<p>The light <a href="captures/final/light-map-1280x800.png">investigation</a>, <a href="captures/final/light-case-1280x800.png">case detail</a> and <a href="captures/final/light-overview-1280x800.png">overview</a> at 1280 × 800 anchor visual regression review.</p>
+<h2>What was checked</h2>
+<p>The 62 Chrome screenshots cover the current archive. Forty-eight show Overview, <a href="captures/final/light-assets-1440x900.png">Asset Graph</a>, Investigation, case detail, Coverage and Evidence in both themes at 1440 × 900, 1280 × 800, 820 × 1180 and 390 × 844. Eight desktop captures cover activity, case register, rejection and report. Six more show Orchestration in <a href="captures/orchestration/hierarchy.png">light</a> and <a href="captures/orchestration/dark.png">dark</a>, on <a href="captures/orchestration/tablet.png">tablet</a> and <a href="captures/orchestration/phone.png">phone</a>, in <a href="captures/orchestration/list.png">list view</a> and at <a href="captures/orchestration/deleted.png">a departure</a>. Images show one viewport. Scroll in the interactive file for the rest of each page.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Regression check</th>
+<th>Expected behavior</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Tablet layout</td>
+<td>At 820 px the rail gives way to a menu. The dossier uses a single column.</td>
+</tr>
+<tr>
+<td>Map contrast</td>
+<td>Connector styling leaves record symbols distinct from the dotted canvas.</td>
+</tr>
+<tr>
+<td>Map filtering and provenance</td>
+<td>A filtered selection prompts reset. Relationship details list two dated source records and describe the derivation.</td>
+</tr>
+<tr>
+<td>Team hierarchy</td>
+<td>Phones use an indented tree. The history scrolls inside its panel so the desktop timeline remains visible.</td>
+</tr>
+<tr>
+<td>Asset Graph</td>
+<td>Search for <code>/statements/monthly</code> in Graph or List. Its collection is Statements and its case is IR-284. On desktop and phone, each path fits inside a distinct circle. The five collection names appear in a separate legend. The plot has no connector lines.</td>
+</tr>
+<tr>
+<td>Chart contrast</td>
+<td>Mint and lavender bars have contrasting top edges. The keyboard-accessible interval table supplies exact counts.</td>
+</tr>
+<tr>
+<td>Phone evidence</td>
+<td>Show the decision first and use a select for the evidence catalog. At 390 px both workspace values fit in the viewport.</td>
+</tr>
+<tr>
+<td>Compact desktop</td>
+<td>At 1280 px the rail is 192 px, header 55 px and default case rows 45 px.</td>
+</tr>
+<tr>
+<td>Accessible names</td>
+<td>Visible labels match the controls’ accessible names. The zoom value includes the percentage.</td>
+</tr>
+</tbody></table></div>
+<p><a href="review/interaction.txt">Interaction results</a> cover keyboard focus, search, dismissal, case filtering and sorting, 8 record links, 8 relationship targets, graph/list switching, zoom, exact record differences, filtered views, CSV, archive entry links, report inclusion and print visibility, density, theme, phone navigation, Orchestration playback, and reduced motion. The browser test checks 10 routes for page-level horizontal overflow at 320, 390, 720, 820, 980, 1100, 1101, 1280, 1440 and 1600 px. The standalone file issued no HTTP requests in this test.</p>
+<p><a href="review/axe.json">axe results</a> cover 52 Chrome views across 13 archive states, both themes and desktop and phone widths. These include Orchestration and Asset Graph. The configured A and AA checks reported no violations. Some target sizes and contrast checks were marked incomplete by the engine. <a href="review/contrast.csv">Token measurements</a> show primary text at 16.38:1 light and 14.82:1 dark, secondary at 6.04 and 8.05, primary action at 6.15 and 8.74. Ordinary map edges give 3.37 and 5.13 on their respective panels. Chart boundary tokens reach at least 3.21. Measurements apply only to the listed pairs. The pale chart interiors are secondary to the outlined heights and accessible data table. Small bar targets have equivalent interval links. These checks do not certify WCAG conformance.</p>
+<p>Outstanding manual checks include VoiceOver in Safari, NVDA with Firefox, magnification up to 400%, forced colors, touch selection on physical devices, keyboard navigation after browser zoom and actual print output. Automated checks used installed Chrome only. The dataset is intentionally bounded. No production load tests or participant sessions took place.</p>
+<h2>Competitor comparison</h2>
+<p>Each row refers to the <a href="#ATLAS">public evidence in the atlas</a>. A gap describes what Conquer lacks or leaves unmeasured. No claim is made about a competitor’s full product.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Reference</th>
+<th>Observable benchmark</th>
+<th>Conquer response</th>
+<th>Gap to test</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>ProjectDiscovery public demonstration</td>
+<td>A small number of labels stand out in a large field.</td>
+<td>Eight visible records with named links.</td>
+<td>No large-dataset evaluation. Does the index preserve orientation beyond one packet?</td>
+</tr>
+<tr>
+<td>Wiz graph images</td>
+<td>Category colors and a compact graph/table switch.</td>
+<td>Fixed side column, matching diagram and list.</td>
+<td>At tablet size the inspector moves. Measure return trips to find the original record.</td>
+</tr>
+<tr>
+<td>Mercury Insights image</td>
+<td>Written interpretation and quantitative detail share a view.</td>
+<td>Incident sentence above the activity plot.</td>
+<td>Does a reader incorrectly connect the activity peak with the decision?</td>
+</tr>
+<tr>
+<td>Linear design article</td>
+<td>Subdued chrome and strong current row.</td>
+<td>Labeled rail and compact mode.</td>
+<td>Test icon-only recognition after collapse.</td>
+</tr>
+<tr>
+<td>Sentry annotated image</td>
+<td>Exact records beside history.</td>
+<td>Direct pair plus a chronological margin.</td>
+<td>Only one case has a complete packet. Test longer statements and larger excerpts.</td>
+</tr>
+<tr>
+<td>Vercel Top Paths image</td>
+<td>Labels and exact values independent of bar width.</td>
+<td>Interval tooltip plus a table.</td>
+<td>Compare speed of chart and table for exact retrieval.</td>
+</tr>
+<tr>
+<td>Datadog image</td>
+<td>High data density across multiple panels.</td>
+<td>One temporal plot and a denser ledger.</td>
+<td>Check whether switching pages imposes a time penalty.</td>
+</tr>
+<tr>
+<td>XBOW documentation and image</td>
+<td>Clear state with a reason when interrupted.</td>
+<td>Missing receipt and independent check have separate explanations.</td>
+<td>The archive has no live state to compare.</td>
+</tr>
+<tr>
+<td>Escape documentation</td>
+<td>Review summary and supporting records.</td>
+<td>Each included case links back to a note.</td>
+<td>Assess whether reviewers notice differences in source completeness.</td>
+</tr>
+<tr>
+<td>PentAGI documentation and image</td>
+<td>Adjacent panels and selectable relationships.</td>
+<td>Link record with both endpoints.</td>
+<td>Does anyone mistake a relationship for an independently recorded observation?</td>
+</tr>
+<tr>
+<td>Strix vendor article</td>
+<td>Describes longitudinal aggregation.</td>
+<td>Fixed snapshot with explicit date.</td>
+<td>No cross-period comparison.</td>
+</tr>
+</tbody></table></div>
+<h2>Moderated usability plan</h2>
+<p>Recruit 12 experienced reviewers, four incident responders, four security engineering leads and four triagers. Use a short training packet unrelated to the timed examples. Rotate order with a balanced Latin square. Vary organization names, record IDs and timestamps across matched packets to reduce recall. Use the same device, viewport and task text per pair. Compare another product only with access to an equivalent review task, equivalent data and permission. Screenshot recognition and product interaction are separate experiments. Exclude unsupported pairs and publish the reason.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Prompt</th>
+<th>Expected response or measure</th>
+<th>Proposed target</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>“What is happening now?”</td>
+<td>Recognize a dated snapshot, one misdelivery and two incomplete cases. Treating the archive as live is an error.</td>
+<td>10 of 12 within 5 seconds</td>
+</tr>
+<tr>
+<td>“Why is this ticket blocked?”</td>
+<td>For the archive use “Why is IR-283 incomplete?” Locate the missing closing receipt.</td>
+<td>10 of 12 within 30 seconds</td>
+</tr>
+<tr>
+<td>“What exactly was proved?”</td>
+<td>Name ST-2048, Alder, Birch, D-882 and one arrival. Decline to infer opening or deletion.</td>
+<td>11 of 12 within 120 seconds, zero unsupported disclosure claims</td>
+</tr>
+<tr>
+<td>“What remains untested?”</td>
+<td>Explain that testing is outside the data. Identify 2 missing confirmations and distinguish 9 pending items from 9 inapplicable ones.</td>
+<td>10 of 12 within 45 seconds</td>
+</tr>
+<tr>
+<td>“What changed after the crash?”</td>
+<td>No crash record is present. For this archive ask what changed after recall. The recall was logged, deletion remains unknown. Reserve any actual crash comparison for an appropriately documented reference dataset.</td>
+<td>No invented recovery, 10 of 12 locate the recall in 30 seconds</td>
+</tr>
+<tr>
+<td>“What happened to the File indexer?”</td>
+<td>Locate its removal at 14:39:55 UTC. Identify Record intake as its parent and confirm that the index was kept.</td>
+<td>10 of 12 within 30 seconds</td>
+</tr>
+<tr>
+<td>“Why was IR-281 excluded?”</td>
+<td>Reconcile the tax difference and confirm exclusion.</td>
+<td>10 of 12 within 45 seconds</td>
+</tr>
+</tbody></table></div>
+<p>Start timing at page reveal. Stop at a correct answer with a cited record or at the cap. Record first click, time to evidence, wrong turns, unassisted success, unsupported conclusions, help requests, and confidence from 1 to 5 before revealing the answer. Follow each task with a neutral request to point to the source. Report counts, paired median times, interquartile ranges, confidence and high-confidence errors separately by task. Treat the first round as formative. A faster wrong answer fails. Do not rank products from a small convenience sample.</p>
+<p><strong>Open questions.</strong> Does “Candidate” communicate provisional review clearly? Does the phone-first decision bias a reader before they inspect the record? Is the link midpoint discoverable without a tutorial? How much does a reviewer rely on the timeline compared with the list?</p>
+</section><section id="DIRECTION"><h1>Conquer · Visual brief</h1>
+<p>Conquer is a read-only archive for a fictional incident review. A dated summary tells the reader what happened. The next click opens the records supporting the decision. For case IR-284, the owner register and receipt show that one statement reached the wrong workspace. Opening and deletion remain unconfirmed. Keep that distinction visible from the overview through the report.</p>
+<h2>From summary to source</h2>
+<ul>
+<li><strong>Overview</strong> uses the organization name, a one-sentence summary and one primary action. The activity chart shows when records were indexed. The status rows explain where the review stands.</li>
+<li><strong>Orchestration</strong> illustrates the archive team in a scripted replay. Follow a branch to see who reports to whom. A timeline preserves the order of changes, including departures.</li>
+<li><strong>Asset Graph</strong> shows each of the 12 fictional paths inside an equal-sized bubble. Shared icons, color and proximity group paths with the same prefix. A separate legend names the five collections. The panel links each path to a case.</li>
+<li><strong>Investigation</strong> gives the record map the most space. Thin curves connect eight labeled records. Selecting a record or relationship highlights it and fills the adjacent inspector.</li>
+<li><strong>Case detail</strong> places the two workspace values side by side, with the supporting receipt below. A narrow column holds dates and review history.</li>
+</ul>
+<h2>Visual rules</h2>
+<p>Use a midnight navigation rail, a lavender folded-page mark and light or dark reading surfaces. Blue-violet marks the main action and selected path. Keep status words, icons and counts close to the data they describe. Geist carries headings, prose and labels. IBM Plex Mono marks IDs, times and record extracts. Align rows and controls to a four-pixel spacing grid. Give keyboard focus a visible outline and offer lists beside diagrams.</p>
+<p>Keep <strong>DEMO DATA</strong> visible throughout. Readers can pause and step through Orchestration. The timeline displays fictional changes in the archive team. No live activity is implied.</p>
+<p><a href="conquer.html">Open Conquer</a> · <a href="#DESIGN">Design specifications</a> · <a href="#VALIDATION">Review checks</a></p>
+</section></main></body></html>

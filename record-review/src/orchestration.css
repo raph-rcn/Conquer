@@ -1,0 +1,1110 @@
+.or-view {
+  --or-accent: var(--brand);
+  --or-link: var(--edge);
+  --or-gap: 16px;
+  --or-height: clamp(510px, 57vh, 620px);
+  --or-chrome: 60px;
+  --or-cut: clamp(290px, 24.5vw, 350px);
+}
+.or-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--or-cut);
+  gap: var(--or-gap);
+  margin-top: 22px;
+}
+.or-panel {
+  background: var(--panel);
+  border: 1px solid var(--stroke);
+  border-radius: var(--radius);
+  min-width: 0;
+  overflow: clip;
+}
+.or-stage {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+}
+.or-controls,
+.or-top,
+.or-key,
+.or-key > span,
+.or-state,
+.or-kind,
+.or-parent,
+.or-playbar,
+.or-time {
+  display: flex;
+  align-items: center;
+}
+.or-controls {
+  gap: 7px;
+}
+.or-view .or-controls .btn {
+  width: 37px;
+  height: 37px;
+  padding: 0;
+}
+.or-view .or-controls .primary {
+  width: 128px;
+  gap: 8px;
+}
+.or-top,
+.or-playbar {
+  padding: 10px 18px;
+  justify-content: space-between;
+  gap: 16px;
+  flex-shrink: 0;
+}
+.or-top {
+  min-height: var(--or-chrome);
+  border-bottom: 1px solid var(--stroke);
+}
+.or-key {
+  gap: 18px;
+}
+.or-key > span {
+  display: inline-flex;
+  gap: 4px;
+  color: var(--sub);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.or-key > span b {
+  color: var(--ink);
+  font-weight: 550;
+}
+.or-state {
+  gap: 5px;
+  font-size: 11.5px;
+  line-height: 18px;
+  font-weight: 550;
+}
+.or-key .or-state {
+  margin-right: 2px;
+}
+.or-state svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2;
+}
+.or-Working,
+.or-Finished {
+  color: var(--green);
+}
+.or-Done {
+  color: var(--blue);
+}
+.or-Deleted {
+  color: var(--sub);
+}
+.or-Waiting {
+  color: var(--amber);
+}
+.or-state i {
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 12%, transparent);
+  border-radius: 50%;
+  margin: 0 3.5px;
+}
+.or-tree {
+  --or-pill: 10px;
+  --or-cols: 0.92fr 0.31fr 1.04fr 0.34fr 1.12fr;
+  background: radial-gradient(var(--dots) 0.85px, transparent 1px) 0 0/17px 17px;
+  display: flex;
+  flex-direction: column;
+  padding: 17px clamp(14px, 3cqw, 26px) 11px;
+  flex: 1;
+  min-height: var(--or-height);
+}
+.or-columns,
+.or-nodes {
+  display: grid;
+  grid-template-columns: var(--or-cols);
+}
+.or-columns {
+  margin-bottom: 7px;
+}
+.or-columns span {
+  text-align: center;
+  color: var(--sub);
+  font-size: 10px;
+  font-weight: 620;
+  letter-spacing: 0.1em;
+  line-height: 16px;
+  text-transform: uppercase;
+}
+.or-columns span:nth-child(2) {
+  grid-column: 3;
+}
+.or-columns span:nth-child(3) {
+  grid-column: 5;
+}
+.or-nodes {
+  flex: 1;
+}
+.or-groups,
+.or-branch {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 3 / span 3;
+}
+.or-groups {
+  grid-template-rows: repeat(3, 1fr);
+}
+.or-branch {
+  grid-column: 1/-1;
+  align-items: center;
+}
+.or-head,
+.or-slot {
+  display: flex;
+  align-items: center;
+}
+.or-leaves {
+  display: grid;
+  grid-template-rows: repeat(2, 1fr);
+  height: 100%;
+}
+.or-wires {
+  position: relative;
+  height: 100%;
+}
+.or-wires svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.or-wires path {
+  stroke: var(--or-link);
+  stroke-width: 1.35;
+  fill: none;
+}
+.or-wires .or-highlight {
+  stroke: var(--brand);
+  stroke-width: 2.1;
+}
+.or-wires .or-removed {
+  stroke-dasharray: 4 4;
+}
+.or-tile {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  text-align: left;
+  background: var(--panel);
+  border: 1px solid color-mix(in srgb, var(--edge) 27%, var(--panel));
+  border-radius: var(--or-pill);
+  padding: 13px;
+  width: 100%;
+  box-shadow: 0 2px 4px #0f173609;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+.or-tile:hover {
+  border-color: var(--brand);
+  box-shadow: 0 3px 8px #2b246315;
+}
+.or-selected {
+  border-color: var(--brand);
+  box-shadow:
+    0 0 0 1px var(--brand),
+    0 0 0 5px color-mix(in srgb, var(--brand) 10%, transparent);
+}
+.or-symbol {
+  display: inline-grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--or-accent) 10%, var(--panel));
+  color: var(--or-accent);
+  border-radius: 8px;
+  width: 30px;
+  height: 30px;
+}
+.intake {
+  --or-accent: var(--blue);
+}
+.review {
+  --or-accent: var(--purple);
+}
+.writing {
+  --or-accent: var(--green);
+}
+.or-agent .or-state,
+.or-root .or-state {
+  grid-row: 1;
+  grid-column: 3;
+  justify-self: end;
+}
+.or-state:has(.sr) {
+  gap: 0;
+}
+.or-name {
+  font-weight: 610;
+  font-size: 14px;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+}
+.or-job {
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 1.42;
+  font-weight: 410;
+}
+.or-root .or-name,
+.or-agent .or-name {
+  grid-column: 1/-1;
+  margin: 10px 0 2px;
+  font-size: 15px;
+}
+.or-root .or-job,
+.or-agent .or-job {
+  grid-column: 1/-1;
+}
+.or-root {
+  background: var(--rail);
+  border-color: var(--rail);
+  color: white;
+  padding-block: 16px;
+}
+.or-root .or-job {
+  color: #d2d7e9;
+}
+.or-root .or-state {
+  color: #90e8c2;
+}
+.or-root .or-symbol {
+  background: #ffffff1a;
+  color: #c4beff;
+}
+.or-root.or-selected {
+  border-color: var(--brand);
+}
+.or-leaf {
+  gap: 3px 7px;
+  padding: 10px 12px;
+}
+.or-leaf .or-name {
+  font-size: 13px;
+  letter-spacing: -0.01em;
+}
+.or-leaf .or-symbol {
+  width: 18px;
+  height: 18px;
+  background: none;
+  border-radius: 4px;
+}
+.or-leaf .or-state {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+}
+.or-leaf .or-job {
+  grid-column: 2/-1;
+}
+.or-new {
+  position: absolute;
+  right: 9px;
+  top: -11px;
+  color: var(--on);
+  background: var(--action);
+  border: 2px solid var(--panel);
+  font-weight: 600;
+  line-height: 15px;
+  font-size: 10px;
+  padding: 0 6px;
+  border-radius: 6px;
+  letter-spacing: 0.02em;
+}
+.or-absent {
+  background: var(--well);
+  color: var(--sub);
+  border: 1px dashed var(--edge);
+  box-shadow: none;
+}
+.or-absent .or-symbol {
+  color: var(--sub);
+}
+.or-absent .or-name {
+  text-decoration: line-through;
+}
+.or-absent .or-job {
+  grid-column: 1/-1;
+  text-align: center;
+}
+.or-absent.or-selected {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--edge) 14%, transparent);
+}
+.or-playbar {
+  border-top: 1px solid var(--stroke);
+  min-height: 54px;
+  color: var(--sub);
+  font-size: 12px;
+}
+.or-time {
+  gap: 7px;
+}
+.or-position,
+.or-time {
+  white-space: nowrap;
+}
+.or-track {
+  position: relative;
+  flex: 1;
+  display: grid;
+  align-items: center;
+  height: 32px;
+}
+.or-ticks {
+  position: absolute;
+  inset: 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.or-ticks:before {
+  content: '';
+  position: absolute;
+  inset: auto 0;
+  height: 2px;
+  background: linear-gradient(to right, var(--brand) var(--progress), var(--stroke) var(--progress));
+}
+.or-ticks i {
+  position: relative;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--edge);
+}
+.or-ticks .past {
+  background: var(--brand);
+}
+.or-track input {
+  appearance: none;
+  position: relative;
+  width: 100%;
+  cursor: pointer;
+  margin: 0;
+  height: 30px;
+}
+.or-track input::-webkit-slider-thumb {
+  appearance: none;
+  background: var(--panel);
+  border-radius: 50%;
+  border: 4px solid var(--action);
+  width: 16px;
+  height: 16px;
+  box-shadow: 0 0 0 2px var(--panel);
+}
+.or-track input::-moz-range-thumb {
+  background: var(--panel);
+  border-radius: 50%;
+  border: 4px solid var(--action);
+  width: 8px;
+  height: 8px;
+  box-shadow: 0 0 0 2px var(--panel);
+}
+.or-side {
+  display: flex;
+  flex-direction: column;
+  --pad: 22px;
+}
+.or-info {
+  padding: var(--pad) var(--pad) 0;
+}
+.or-info .or-state {
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 9%, var(--panel));
+}
+.or-kind {
+  gap: 7px;
+  font-size: 13px;
+  color: var(--or-accent);
+  font-weight: 570;
+}
+.or-info h2,
+.conquer .or-info h2 {
+  font-size: 22px;
+  margin-top: 12px;
+}
+.or-info p {
+  margin: 8px 0 12px;
+  color: var(--sub);
+  font-size: 14px;
+  line-height: 1.55;
+  min-height: 4.65em;
+}
+.or-info dl {
+  padding: 9px 0 13px;
+  margin: 0;
+  border-bottom: 0;
+}
+.or-info dl div {
+  padding: 4px 0;
+}
+.or-parent {
+  gap: 4px;
+  color: var(--brand);
+  font-weight: 550;
+  min-height: 24px;
+}
+.or-parent:hover {
+  text-decoration: underline;
+}
+.or-history {
+  border-top: 1px solid var(--stroke);
+  padding: 17px 0 6px;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+.or-history .bar {
+  margin: 0 var(--pad) 8px;
+}
+.or-history h2 {
+  font-size: 16px;
+}
+.or-history .muted {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  font-weight: 550;
+}
+.or-feed {
+  height: 0;
+  flex: 1;
+  min-height: 234px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 0 9px;
+}
+.or-entry {
+  position: relative;
+  display: grid;
+  align-items: center;
+  grid-template-columns: 24px 1fr auto;
+  gap: 2px 10px;
+  width: 100%;
+  padding: 11px 12px;
+  text-align: left;
+  border-radius: 8px;
+}
+.or-entry:hover {
+  background: var(--well);
+}
+.or-entry:focus-visible {
+  outline-offset: -2px;
+}
+.or-entry[aria-current] {
+  background: var(--tint);
+}
+.or-entry code {
+  color: var(--sub);
+  font-size: 11px;
+  grid-column: 3;
+  grid-row: 1;
+  text-align: right;
+}
+.or-changeIcon {
+  grid-row: 1/3;
+  display: grid;
+  place-items: center;
+  align-self: start;
+  margin-top: 2px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: color-mix(in srgb, currentColor 9%, var(--panel));
+}
+.or-entry:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: 23.5px;
+  top: 40px;
+  height: calc(100% - 30px);
+  width: 1px;
+  background: var(--stroke);
+  z-index: 1;
+}
+.or-changeIcon svg {
+  stroke-width: 2;
+}
+.or-Created {
+  color: var(--brand);
+}
+.or-Started {
+  color: var(--green);
+}
+.or-eventTitle {
+  font-size: 13px;
+  font-weight: 580;
+  line-height: 1.45;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+.or-eventTitle > span {
+  font-weight: 450;
+  color: var(--sub);
+}
+.or-eventSub {
+  grid-column: 2/-1;
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* A linear reading order for narrow screens and the list view. */
+.or-list .or-wires,
+.or-list .or-columns {
+  display: none;
+}
+.or-list {
+  background: none;
+  padding: 8px 16px;
+}
+.or-list :is(.or-nodes, .or-groups, .or-branch, .or-leaves) {
+  display: block;
+  height: auto;
+}
+.or-list .or-branch,
+.or-list .or-leaves {
+  margin-left: 18px;
+  padding-left: 17px;
+  border-left: 1px solid var(--stroke);
+}
+.or-list .or-tile {
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: none;
+  border: 0;
+  border-bottom: 1px solid var(--quiet);
+  border-radius: 0;
+  padding: 10px;
+  display: grid;
+  gap: 0 12px;
+  grid-template-columns: 26px minmax(121px, 0.7fr) 1fr 85px;
+  min-height: 48px;
+}
+.or-list .or-tile:hover {
+  background: var(--well);
+}
+.or-list .or-selected {
+  background: var(--tint);
+  box-shadow: inset 3px 0 var(--brand);
+  border-radius: 5px;
+}
+.or-list .or-symbol {
+  width: 26px;
+  height: 26px;
+  color: var(--or-accent);
+  background: color-mix(in srgb, var(--or-accent) 9%, var(--panel));
+}
+.or-list .or-tile .or-name {
+  grid-column: 2;
+  grid-row: 1;
+  font-size: 13px;
+  margin: 0;
+}
+.or-list .or-tile .or-job {
+  grid-column: 3;
+  grid-row: 1;
+  color: var(--sub);
+  text-align: left;
+}
+.or-list .or-tile .or-state {
+  grid-column: 4;
+  grid-row: 1;
+}
+.or-list .or-Working {
+  color: var(--green);
+}
+.or-list .or-state .sr {
+  position: static;
+  clip-path: none;
+  width: auto;
+  height: auto;
+}
+.or-list .or-tile .or-state {
+  gap: 5px;
+}
+.or-list .or-new {
+  display: none;
+}
+.or-list .or-tile .or-symbol {
+  grid-column: 1;
+  grid-row: 1;
+}
+.or-enter {
+  animation: or-arrival 0.38s cubic-bezier(0.15, 0.64, 0.26, 1);
+}
+.or-absent {
+  animation: or-departure 0.36s ease-out;
+}
+.or-entry[aria-current] {
+  animation: or-note 0.25s ease-out;
+}
+@keyframes or-arrival {
+  from {
+    opacity: 0;
+    transform: translateX(-9px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes or-departure {
+  from {
+    opacity: 1;
+    transform: scale(1.02);
+  }
+  45% {
+    opacity: 0.5;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes or-note {
+  from {
+    opacity: 0.6;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (min-width: 1101px) and (max-width: 1359px) {
+  .or-view {
+    --or-height: 454px;
+    --or-cut: clamp(284px, 24vw, 324px);
+    --or-gap: 14px;
+    --or-chrome: 54px;
+  }
+  .or-layout {
+    margin-top: 20px;
+  }
+  .or-view .or-controls .btn {
+    width: 34px;
+    height: 34px;
+  }
+  .or-view .or-controls .primary {
+    width: 117px;
+  }
+  .or-side {
+    --pad: 18px;
+  }
+  .or-info h2,
+  .conquer .or-info h2 {
+    font-size: 20px;
+  }
+  .or-info p {
+    font-size: 13px;
+  }
+  .or-info dl div {
+    font-size: 12px;
+  }
+  .or-history {
+    padding-top: 14px;
+  }
+  .or-entry {
+    padding: 10px 9px;
+    gap: 2px 8px;
+  }
+  .or-entry:not(:last-child)::after {
+    left: 20.5px;
+    top: 39px;
+  }
+  .or-eventTitle {
+    font-size: 12px;
+  }
+  .or-entry code {
+    font-size: 10.5px;
+  }
+  .or-eventSub {
+    font-size: 11.5px;
+  }
+}
+@media (min-width: 1101px) and (max-width: 1199px) {
+  .or-layout {
+    grid-template-columns: minmax(0, 1fr) 282px;
+    gap: 12px;
+  }
+}
+@media (max-width: 980px) {
+  .or-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .or-side {
+    display: grid;
+    grid-template-columns: 1fr 1.15fr;
+  }
+  .or-info {
+    padding-bottom: 8px;
+  }
+  .or-history {
+    border-top: 0;
+    border-left: 1px solid var(--stroke);
+  }
+  .or-view {
+    --or-height: 505px;
+  }
+}
+@container (max-width:735px) {
+  .or-tree:not(.or-list) {
+    --or-cols: 0.92fr 0.28fr 1.05fr 0.29fr 1.14fr;
+    padding: 14px 16px 9px;
+  }
+  .or-tree:not(.or-list) .or-tile {
+    padding: 11px;
+  }
+  .or-tree:not(.or-list) .or-leaf {
+    padding: 9px;
+    gap: 2px 6px;
+  }
+  .or-tile .or-job {
+    font-size: 11.5px;
+  }
+  .or-tree:not(.or-list) .or-name {
+    font-size: 14px;
+  }
+  .or-tree:not(.or-list) .or-leaf .or-name {
+    font-size: 12.5px;
+  }
+  .or-top,
+  .or-playbar {
+    padding: 9px 14px;
+  }
+  .or-key {
+    gap: 12px;
+  }
+  .or-playbar {
+    min-height: 48px;
+  }
+}
+@container (max-width:625px) {
+  .or-tree:not(.or-list) {
+    --or-cols: 0.88fr 0.22fr 1fr 0.22fr 1.12fr;
+    padding-inline: 12px;
+  }
+  .or-tree:not(.or-list) .or-tile {
+    padding: 8px;
+  }
+  .or-tree:not(.or-list) .or-leaf .or-job {
+    grid-column: 1/-1;
+  }
+  .or-tree:not(.or-list) .or-job {
+    font-size: 11px;
+  }
+  .or-key {
+    gap: 9px;
+  }
+  .or-key > span {
+    font-size: 11px;
+  }
+  .or-top {
+    gap: 8px;
+    padding-inline: 10px;
+  }
+  .or-tree:not(.or-list) .or-leaf .or-name {
+    font-size: 12px;
+  }
+}
+.or-info:focus {
+  outline: none;
+}
+.or-info .or-return {
+  display: none;
+}
+.or-feed {
+  contain: size;
+}
+.or-layout,
+.or-info,
+.or-stage {
+  scroll-margin-block: 72px;
+}
+.or-stage .or-nodes {
+  grid-template-rows: 1fr;
+}
+.or-entry[aria-current] .or-changeIcon {
+  background: var(--panel);
+}
+.or-branch .or-wires {
+  align-self: stretch;
+}
+@media (max-width: 980px) {
+  .or-info .or-return {
+    display: inline-flex;
+    min-height: 32px;
+  }
+  .or-side {
+    min-height: 320px;
+  }
+}
+@media (max-width: 662px) {
+  .or-layout {
+    gap: 14px;
+    margin-top: 16px;
+  }
+  .or-side {
+    display: flex;
+    --pad: 17px;
+  }
+  .or-history {
+    border-top: 1px solid var(--stroke);
+    border-left: none;
+  }
+  .or-info p {
+    min-height: 0;
+    font-size: 13px;
+  }
+  .or-info dl {
+    padding-bottom: 5px;
+  }
+  .or-feed {
+    min-height: 282px;
+  }
+  .or-view .or-controls .btn {
+    width: 34px;
+    height: 34px;
+  }
+  .or-view .or-controls .primary {
+    width: 38px;
+  }
+  .or-view .or-controls span {
+    position: absolute;
+    clip-path: inset(50%);
+    height: 1px;
+    width: 1px;
+    overflow: hidden;
+  }
+  .or-view .pageHeading {
+    align-items: center;
+  }
+  .or-view .eyebrow {
+    font-size: 10px;
+    gap: 7px;
+    letter-spacing: 0.04em;
+  }
+  .or-controls {
+    gap: 5px;
+  }
+  .or-view .or-top {
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .or-view .seg button {
+    padding-inline: 7px;
+    font-size: 12px;
+  }
+  .or-info h2,
+  .conquer .or-info h2 {
+    font-size: 19px;
+  }
+}
+@container (max-width:565px) {
+  .or-top {
+    flex-wrap: wrap;
+    min-height: 50px;
+  }
+  .or-key {
+    gap: 13px;
+  }
+  .or-view .or-playbar {
+    order: -1;
+    min-height: 42px;
+    padding: 4px 12px;
+    border-top: 0;
+    border-bottom: 1px solid var(--quiet);
+    gap: 10px;
+  }
+  .or-view .or-time code {
+    font-size: 11px;
+  }
+  .or-position {
+    display: none;
+  }
+  .or-ticks i {
+    width: 4px;
+    height: 4px;
+  }
+  .or-tree:not(.or-list) {
+    padding: 12px 12px;
+    background-size: 16px 16px;
+  }
+  .or-tree,
+  .or-leaves {
+    min-height: unset;
+  }
+  .or-tree .or-nodes,
+  .or-tree .or-branch,
+  .or-tree .or-groups,
+  .or-tree .or-leaves {
+    display: block;
+    height: auto;
+  }
+  .or-columns,
+  .or-wires,
+  .or-slot:empty {
+    display: none;
+  }
+  .or-tree:not(.or-list) :is(.or-branch, .or-slot) {
+    position: relative;
+    padding-left: 17px;
+    padding-top: 8px;
+  }
+  .or-tree:not(.or-list) :is(.or-groups, .or-leaves) {
+    margin-left: 15px;
+  }
+  .or-tree:not(.or-list) :is(.or-branch, .or-slot):before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 17px;
+    height: 32px;
+    border-bottom: 1.5px solid var(--edge);
+    border-left: 1.5px solid var(--edge);
+    border-bottom-left-radius: 9px;
+  }
+  .or-tree:not(.or-list) :is(.or-branch, .or-slot):has(.or-selected):before {
+    border-color: var(--brand);
+    border-width: 2px;
+  }
+  .or-tree:not(.or-list) .or-branch:not(:last-child):after,
+  .or-tree:not(.or-list) .or-slot:has(+ .or-slot:not(:empty)):after {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    border-left: 1.5px solid var(--edge);
+  }
+  .or-view .or-tree .or-tile {
+    grid-template-columns: 26px minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    gap: 1px 9px;
+    padding: 7px 10px;
+  }
+  .or-view .or-tree .or-tile .or-name {
+    grid-row: 1;
+    grid-column: 2;
+    font-size: 13px;
+    margin: 0;
+  }
+  .or-view .or-tree .or-tile .or-job {
+    grid-row: 2;
+    grid-column: 2/-1;
+    font-size: 11.5px;
+    text-align: left;
+  }
+  .or-view .or-tree .or-tile .or-symbol {
+    grid-row: 1/3;
+    grid-column: 1;
+    width: 26px;
+    height: 26px;
+  }
+  .or-view .or-tree .or-tile .or-state {
+    grid-row: 1;
+    grid-column: 3;
+    font-size: 11px;
+  }
+  .or-view .or-tree .or-agent {
+    background: color-mix(in srgb, var(--panel) 95%, var(--or-accent));
+  }
+  .or-view .or-tree .or-leaf .or-symbol {
+    width: 24px;
+  }
+  .or-view .or-list .or-tile {
+    padding: 9px 5px;
+  }
+  .or-view .or-list {
+    padding: 5px 10px;
+  }
+  .or-view .or-list :is(.or-branch, .or-leaves) {
+    padding-left: 9px;
+    margin-left: 12px;
+  }
+  .or-new {
+    right: 28px;
+    top: -9px;
+    font-size: 9px;
+    line-height: 14px;
+    border: 1px solid var(--panel);
+  }
+  .or-tree:not(.or-list) .or-leaf .or-name {
+    max-width: calc(100% - 12px);
+  }
+}
+@container (max-width:445px) {
+  .or-view .or-top {
+    padding: 7px 12px;
+    gap: 7px;
+  }
+  .or-view .or-top .seg {
+    flex: 1;
+  }
+  .or-view .or-top .seg button {
+    flex: 1;
+    justify-content: center;
+    height: 26px;
+  }
+  .or-key {
+    width: 100%;
+    justify-content: space-around;
+    gap: 4px;
+  }
+}
+@media (max-width: 395px) {
+  .app .or-view h1 {
+    font-size: 25px;
+  }
+  .or-view .eyebrow {
+    font-size: 9px;
+    gap: 5px;
+  }
+  .or-view .or-controls {
+    gap: 3px;
+  }
+  .or-view .or-controls .btn {
+    width: 31px;
+    height: 32px;
+  }
+  .or-view .or-controls .primary {
+    width: 34px;
+  }
+  .or-entry {
+    padding-inline: 9px;
+  }
+  .or-entry:not(:last-child)::after {
+    left: 20.5px;
+  }
+}
+@media (max-width: 360px) {
+  .or-view .eyebrow {
+    display: none;
+  }
+  .app .or-view h1 {
+    font-size: 21px;
+  }
+  .or-view .or-tree:not(.or-list) :is(.or-groups, .or-leaves) {
+    margin-left: 8px;
+  }
+  .or-view .or-tree:not(.or-list) :is(.or-branch, .or-slot) {
+    padding-left: 12px;
+  }
+  .or-view .or-tree .or-tile {
+    gap: 1px 5px;
+    padding-inline: 6px;
+  }
+}

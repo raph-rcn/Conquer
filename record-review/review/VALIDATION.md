@@ -10,9 +10,9 @@ The 62 Chrome screenshots cover the current engagement archive. Forty-eight show
 | --- | --- |
 | Tablet layout | At 820 px the rail gives way to a menu. The dossier uses a single column. |
 | Map contrast | Connector styling leaves node symbols distinct from the dotted canvas. |
-| Map filtering and provenance | A filtered selection prompts reset. Relationship details list two dated evidence nodes and describe the derivation. |
+| Attack path filtering and provenance | A filtered selection prompts reset. Relationship details list two dated path steps and describe the derivation. |
 | Swarm hierarchy | Phones use an indented tree. The history scrolls inside its panel so the desktop timeline remains visible. |
-| Asset Graph | Search for `/exports/:id` in Graph or List. Its class is Access Control and its finding is IR-284. On desktop and phone, each path fits inside a distinct circle. The five class names appear in a separate legend. The plot has no connector lines. |
+| Asset Graph | Search for `/exports/:id` in Graph or List. Its asset is api.northstar.test and its finding is IR-284. On desktop and phone, each path fits inside a distinct circle. The five asset names appear in a separate legend. The plot has no connector lines. |
 | Chart contrast | Mint and lavender bars have contrasting top edges. The keyboard-accessible interval table supplies exact counts. |
 | Phone evidence | Show the decision first and use a select for the evidence catalog. At 390 px both workspace values fit in the viewport. |
 | Compact desktop | At 1280 px the rail is 192 px, header 55 px and default finding rows 45 px. |

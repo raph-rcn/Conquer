@@ -40,7 +40,7 @@ export function Investigation({ id, params }: { id: string; params: URLSearchPar
   if (id && !edge && !nodes.some((n) => n.id === id))
     return (
       <>
-        <h1>Evidence unavailable</h1>
+        <h1>Path unavailable</h1>
         <ButtonLink to={href('Investigation')}>Return to map</ButtonLink>
       </>
     )
@@ -70,9 +70,9 @@ export function Investigation({ id, params }: { id: string; params: URLSearchPar
     )
   }
   const map = (
-    <div className="mapscroll" tabIndex={0} role="region" aria-label="Evidence relationship diagram">
+    <div className="mapscroll" tabIndex={0} role="region" aria-label="Attack path diagram">
       <div className="map" style={{ width: zoom * 100 + '%', height: zoom * 100 + '%' }}>
-        {['Evidence', 'Controls', 'Decision', 'Follow-up'].map((l, i) => (
+        {['Entry', 'Access', 'Proof', 'Remediation'].map((l, i) => (
           <div className="mapLabel" key={l} style={{ left: [13, 38, 63, 87][i] + '%' }}>
             {l}
           </div>
@@ -189,14 +189,15 @@ export function Investigation({ id, params }: { id: string; params: URLSearchPar
       <div className="pageHeading">
         <div>
           <div className="eyebrow">
-            <code>IR-284</code> <span /> Cross-tenant export
+            <code>IR-284</code> <span /> Attack path
           </div>
-          <h1>Finding investigation</h1>
+          <h1>Attack paths</h1>
         </div>
         <ButtonLink to={href('Cases', 'IR-284')} sub>
           Open finding
         </ButtonLink>
       </div>
+      <p className="lead">Paths connect observed requests to a verified effect. Select a step to inspect its evidence.</p>
       <div className="workspace">
         <section className="canvas">
           <div className="bar mapTools">
@@ -235,7 +236,7 @@ export function Investigation({ id, params }: { id: string; params: URLSearchPar
           {shown.length === 0 ? <Empty clear={reset} /> : list ? rows : map}
           <div className="bar mapFoot">
             <span>
-              {shown.length} of 8 evidence items · {edges.length} links
+              {shown.length} of 8 path steps · {edges.length} links
             </span>
             {(focused || q) && (
               <button onClick={reset} className="link">
@@ -261,7 +262,7 @@ export function Investigation({ id, params }: { id: string; params: URLSearchPar
           className="inspector"
           ref={inspector}
           tabIndex={-1}
-          aria-label="Selected evidence"
+          aria-label="Selected path step"
           aria-live="polite"
         >
           {!selectedVisible ? (
@@ -296,7 +297,7 @@ export function Investigation({ id, params }: { id: string; params: URLSearchPar
                   ))}
                 </dl>
               )}
-              <h3>{edge ? 'Derived from two evidence items' : 'Direct relationships'}</h3>
+              <h3>{edge ? 'Derived from two path steps' : 'Direct relationships'}</h3>
               <div className="related">
                 {edge
                   ? [edge.a, edge.b].map((n, i) => (
@@ -327,7 +328,7 @@ export function Investigation({ id, params }: { id: string; params: URLSearchPar
         </aside>
       </div>
       <div className="bar trailHead">
-        <h2>Evidence history</h2>
+        <h2>Path history</h2>
         <span className="muted">18 Dec 2026 · UTC</span>
       </div>
       <div className="trail">

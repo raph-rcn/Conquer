@@ -183,15 +183,15 @@ code {
 </tr>
 <tr>
 <td>Asset Graph</td>
-<td><a href="captures/final/light-assets-1440x900.png">Collections</a></td>
-<td><a href="captures/final/dark-assets-1440x900.png">Collections</a></td>
-<td><a href="captures/final/light-assets-820x1180.png">Collections</a></td>
+<td><a href="captures/final/light-assets-1440x900.png">Assets</a></td>
+<td><a href="captures/final/dark-assets-1440x900.png">Assets</a></td>
+<td><a href="captures/final/light-assets-820x1180.png">Assets</a></td>
 </tr>
 <tr>
 <td>Investigation</td>
-<td><a href="captures/final/light-map-1440x900.png">Records</a></td>
-<td><a href="captures/final/dark-map-1440x900.png">Records</a></td>
-<td><a href="captures/final/light-map-820x1180.png">Records</a></td>
+<td><a href="captures/final/light-map-1440x900.png">Attack path</a></td>
+<td><a href="captures/final/dark-map-1440x900.png">Attack path</a></td>
+<td><a href="captures/final/light-map-820x1180.png">Attack path</a></td>
 </tr>
 <tr>
 <td>Case detail</td>
@@ -219,21 +219,21 @@ code {
 </tr>
 <tr>
 <td><a href="conquer.html#/orchestration">Orchestration</a></td>
-<td>Who handles each part of the engagement?</td>
+<td>Which agents are actively working the engagement?</td>
 <td>Select a role to pause the demo</td>
-<td>Follow its parent link or select a timestamped entry in Run changes to revisit that moment.</td>
+<td>Follow its parent link or select a timestamped entry in Swarm activity to revisit that moment.</td>
 </tr>
 <tr>
 <td><a href="conquer.html#/asset-graph">Asset Graph</a></td>
-<td>Which class and finding contain this endpoint?</td>
+<td>Which asset and finding contain this endpoint?</td>
 <td>Search by path, ID, verifier or title</td>
-<td>Select <a href="conquer.html#/asset-graph/Access%20Control">Access Control</a>, choose <a href="conquer.html#/asset-graph/AC-284"><code>/exports/:id</code></a> and open its finding from the panel.</td>
+<td>Select <a href="conquer.html#/asset-graph/api.northstar.test">api.northstar.test</a>, choose <a href="conquer.html#/asset-graph/AC-284"><code>/exports/:id</code></a> and open its finding from the panel.</td>
 </tr>
 <tr>
 <td><a href="conquer.html#/investigation/E-026">Investigation</a></td>
-<td>Which evidence supports this verification decision?</td>
-<td>Select a node or link</td>
-<td>The inspector links to the redacted extract. A <a href="conquer.html#/investigation/L-05">relationship</a> identifies both endpoints. List preserves the same selection.</td>
+<td>Which attack path leads to this verified effect?</td>
+<td>Select a step or link</td>
+<td>The inspector links to the redacted extract. A <a href="conquer.html#/investigation/L-05">relationship</a> identifies both steps. List preserves the same selection.</td>
 </tr>
 <tr>
 <td><a href="conquer.html#/activity?from=13:30">Activity</a></td>
@@ -251,7 +251,7 @@ code {
 <td><a href="conquer.html#/evidence/E-022">Evidence</a></td>
 <td>Where do the source fields agree and differ?</td>
 <td>Compare two extracts, then read the access log</td>
-<td>An evidence ID returns to its map position.</td>
+<td>An evidence ID returns to its path position.</td>
 </tr>
 <tr>
 <td><a href="conquer.html#/cases">Cases</a></td>
@@ -266,11 +266,11 @@ code {
 <td>Three verified findings. Coverage link and limitations remain separate from conclusions.</td>
 </tr>
 </tbody></table></div>
-<p>Asset Graph indexes the five classes in this offline archive. The finding register lists all decisions. Investigation traces the evidence for one decision. Orchestration illustrates the division of work on that finding. Its scripted events never change the archive.</p>
+<p>Asset Graph indexes the five discovered assets in this offline archive. The finding register lists all decisions. Investigation traces the attack path behind one verified effect. Orchestration illustrates the swarm actively working that finding. Its scripted events never change the archive.</p>
 <h2>Screen layout</h2>
 <p>At 1440 × 900 the left rail takes 216 px and the top bar takes 62 px. Main padding is 32 px above and 3vw on each side. The overview headline has one 40 px primary action, then a 26 px gap before a 2.1 to 1 chart/summary row and 22 px before the case register. The status ribbon shows proportion. Labels below it give exact counts and filter links. The upper summary and the first case remain visible together.</p>
 <p>Orchestration arranges the coordinator, three agents and up to six sub-agents in three columns. The selected branch leads to a description, parent link and time in the side panel. A scrollable change history keeps the playback controls in reach. A newly created helper gets a New label. A <a href="captures/orchestration/deleted.png">removed helper</a> leaves a dashed outline for one step. The <a href="captures/orchestration/list.png">list</a> keeps role names, descriptions and state words together. On <a href="captures/orchestration/phone.png">phones</a>, the timeline sits above an indented tree. Back to team restores focus to the selected role.</p>
-<p>Asset Graph puts each fictional endpoint path inside an equal-sized bubble. Paths with a common prefix form a cluster. The canvas has no group headings or connector lines. A separate legend names the five classes. Hover over a legend entry or focus it to highlight its bubbles. Select it to see the class in the panel. Selecting a bubble shows its local record without making a network request. Graph and List preserve the same selection. On <a href="captures/final/light-assets-390x844.png">phones</a>, the legend appears above the plot and clusters use a taller arrangement.</p>
+<p>Asset Graph puts each fictional endpoint path inside an equal-sized bubble. Paths with a common prefix form a cluster. The canvas has no group headings or connector lines. A separate legend names the five assets. Hover over a legend entry or focus it to highlight its bubbles. Select it to see the asset in the panel. Selecting a bubble shows its local record without making a network request. Graph and List preserve the same selection. On <a href="captures/final/light-assets-390x844.png">phones</a>, the legend appears above the plot and clusters use a taller arrangement.</p>
 <p>Investigation starts its diagram around y=184. The 16 px gap separates a roughly 764 px canvas and a 358 px inspector. The inspector width is clamped between 294 and 358 px at 25vw. Four columns sit at 13%, 38%, 63% and 87%. Centers use the same normalized positions as the cubic curves. The map uses a 17 px dot pitch, 1.55 px ordinary links, 2 px selected links, 26 px focusable midpoint targets, 50 px symbols and a 58 px decision. The main panel has a 600 px diagram floor and local scroll. Zoom changes spacing, keeping text readable. At 1600 the extra width belongs to the canvas. At 1280 px the approved compact desktop layout has a 192 px rail, 55 px header, 38.4 px side gutters, 14 px gap, 320 px inspector and about 677 px for the diagram. The overview title is 34 px, other titles are 28 px, section headings are 16 px and default rows are 45 px.</p>
 <p>From 1200 through 1359 the compact desktop rules apply. From 1101 through 1199 the fallback rail is 194 px. At 1100 and below a menu replaces it. At 980 and below the inspector moves underneath, and case metadata follows the article. At 820 the canvas and inspector fit with the evidence action visible. At 720 and below the inspector precedes the list, label/value pairs replace wide ledger rows and extracts stack. Below 650 initial investigation is List unless Map is explicit. At 600 the evidence index becomes a native select. No diagram is required to reach a record. The desktop rail can also collapse on demand.</p>
 <h2>Type, space and color</h2>
@@ -385,7 +385,7 @@ code {
 <td>Recon, hunt and verify boundaries. Light chart fills use #8B8CF7 and #79CEC3 for hunt and verify.</td>
 </tr>
 </tbody></table></div>
-<p>Asset Graph uses violet for Access Control, blue for Business Logic, ochre for Session Security, green for Input Handling and berry (#AA3875 light, #F795CA dark) for Client-Side. The legend repeats each cluster’s icon and color alongside its name. A solid fill and double ring identify the selected bubble. Filtering to one class centers its bubbles. <a href="src/asset-graph.css">Cluster styles</a> define the colors and phone layout.</p>
+<p>Asset Graph uses violet for api.northstar.test, blue for app.northstar.test, ochre for auth.northstar.test, green for partner.northstar.test and berry (#AA3875 light, #F795CA dark) for widgets.northstar.test. The legend repeats each asset’s icon and color alongside its name. A solid fill and double ring identify the selected bubble. Filtering to one class centers its bubbles. <a href="src/asset-graph.css">Cluster styles</a> define the colors and phone layout.</p>
 <p>In Investigation the keys denote record kind. Blue document, purple layers, green stamp and ochre clipboard distinguish source, check, decision and follow-up. The named status badge carries the decision. A patterned dot or a green node alone cannot assert a conclusion. <a href="src/style.css">Actual CSS</a> and <a href="review/contrast.csv">measured contrast</a> accompany the table.</p>
 <h2>Interaction and accessibility contract</h2>
 <p>Hover adds a subtle surface or underline. Selection changes the fill and ring, current attribute, object label and inspector. Keyboard focus uses a two-pixel outline and three-pixel gap. The skip link goes to main. Tab reaches navigation, controls, diagram targets and links. Enter activates links, Space toggles buttons. Cmd/Ctrl K searches page names, findings, asset IDs and evidence. Escape closes native dialogs. The histogram uses left/right keys over one tab stop. A table control supplies all 36 intervals with counted links when direct bars are too small. The graph’s list names both ends of each relationship. No task requires dragging or reacting within a time limit. Orchestration opens at change 7 of 15 and advances every 4.8 seconds until the final change. Selecting a role or leaving the tab pauses playback. The range control supports arrow keys, Home and End. With reduced motion enabled, playback starts paused.</p>
@@ -417,7 +417,7 @@ code {
 </tr>
 <tr>
 <td>Which endpoints belong together?</td>
-<td>Take one observed endpoint per finding and group the 12 labels by class. Each bubble counts once. The legend and summary are outside the plot.</td>
+<td>Take one observed endpoint per finding and group the 12 labels by asset. Each bubble counts once. The legend and summary are outside the plot.</td>
 <td>Select an endpoint and follow the panel link to its finding.</td>
 </tr>
 <tr>
@@ -441,7 +441,7 @@ code {
 <td>Read finding opens the linked finding.</td>
 </tr>
 </tbody></table></div>
-<p>Investigation covers one evidence packet. Asset Graph covers the 12 observed endpoints in the archive. For a larger archive use an index before a diagram, expand one group at a time, show displayed versus available counts and preserve the reader’s list cursor. This larger-data behavior has not been built or benchmarked.</p>
+<p>Investigation covers one attack path. Asset Graph covers the 12 observed endpoints in the archive. For a larger archive use an index before a diagram, expand one group at a time, show displayed versus available counts and preserve the reader’s list cursor. This larger-data behavior has not been built or benchmarked.</p>
 <h2>Implementation rationale</h2>
 <p>React renders the archive from typed records and the current selection. Vite bundles the offline viewer. Lucide supplies compact outline icons. TanStack Table owns finding sorting and column state. Native select, dialog, links and buttons support desktop and phone interaction. The eight-record diagram uses HTML targets above SVG paths sharing percentage coordinates. A full graph engine would add little to this fixed layout. CSS bars retain a real anchor for every interval. A small packaging script inlines the compiled JS, CSS and Latin font files into a single HTML file. There is no remote server state to synchronize. Theme and row density are stored locally. Browser history and hash links identify records and activity intervals. A browser reload resets transient search, sort and zoom.</p>
 </section><section id="ATLAS"><h1>Reference atlas</h1>
@@ -586,8 +586,8 @@ code {
 <td>Connector styling leaves node symbols distinct from the dotted canvas.</td>
 </tr>
 <tr>
-<td>Map filtering and provenance</td>
-<td>A filtered selection prompts reset. Relationship details list two dated evidence nodes and describe the derivation.</td>
+<td>Attack path filtering and provenance</td>
+<td>A filtered selection prompts reset. Relationship details list two dated path steps and describe the derivation.</td>
 </tr>
 <tr>
 <td>Swarm hierarchy</td>
@@ -595,7 +595,7 @@ code {
 </tr>
 <tr>
 <td>Asset Graph</td>
-<td>Search for <code>/exports/:id</code> in Graph or List. Its class is Access Control and its finding is IR-284. On desktop and phone, each path fits inside a distinct circle. The five class names appear in a separate legend. The plot has no connector lines.</td>
+<td>Search for <code>/exports/:id</code> in Graph or List. Its asset is api.northstar.test and its finding is IR-284. On desktop and phone, each path fits inside a distinct circle. The five asset names appear in a separate legend. The plot has no connector lines.</td>
 </tr>
 <tr>
 <td>Chart contrast</td>
@@ -748,9 +748,9 @@ code {
 <h2>From summary to source</h2>
 <ul>
 <li><strong>Overview</strong> uses the engagement name, a one-sentence summary and one primary action. The activity chart shows when durable events arrived. The status rows explain where verification stands.</li>
-<li><strong>Orchestration</strong> illustrates the swarm in a scripted replay. Follow a branch to see who reports to whom. A timeline preserves the order of changes, including departures.</li>
-<li><strong>Asset Graph</strong> shows each of the 12 observed paths inside an equal-sized bubble. Shared icons, color and proximity group paths with the same prefix. A separate legend names the five classes. The panel links each path to a finding.</li>
-<li><strong>Investigation</strong> gives the evidence map the most space. Thin curves connect eight labeled nodes. Selecting a node or relationship highlights it and fills the adjacent inspector.</li>
+<li><strong>Orchestration</strong> shows the swarm actively working the engagement in a scripted replay. Follow a branch to see who reports to whom. A timeline preserves the order of changes, including departures.</li>
+<li><strong>Asset Graph</strong> shows 12 discovered endpoints inside equal-sized bubbles, grouped by the asset that serves them. A separate legend names the five assets. The panel links each endpoint to its finding.</li>
+<li><strong>Investigation</strong> gives the attack paths the most space. Thin curves connect eight labeled steps. Selecting a step or relationship highlights it and fills the adjacent inspector.</li>
 <li><strong>Finding detail</strong> places the two workspace values side by side, with the access log below. A narrow column holds dates and verification history.</li>
 </ul>
 <h2>Visual rules</h2>

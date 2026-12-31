@@ -134,6 +134,21 @@ const fixture: [string, string, string, State, string, string, string, string][]
     'Mass-assignment surface. Impact depends on whether the role persists and grants a protected action.',
   ],
 ]
+// Target asset for each finding endpoint. Grouped in the Asset Graph by origin host.
+export const assetFor: Record<string, string> = {
+  'AC-284': 'api.northstar.test',
+  'SN-283': 'auth.northstar.test',
+  'BL-282': 'partner.northstar.test',
+  'IN-281': 'app.northstar.test',
+  'BL-280': 'partner.northstar.test',
+  'SN-279': 'auth.northstar.test',
+  'AC-278': 'api.northstar.test',
+  'CS-277': 'widgets.northstar.test',
+  'CS-276': 'widgets.northstar.test',
+  'BL-275': 'app.northstar.test',
+  'IN-274': 'app.northstar.test',
+  'AC-273': 'api.northstar.test',
+}
 export const cases: Case[] = fixture.map(([title, area, owner, state, time, summary, record, note], i) => ({
   id: 'IR-' + (284 - i),
   title,

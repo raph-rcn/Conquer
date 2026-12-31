@@ -26,7 +26,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
-import { cases, day } from './records'
+import { assetFor, cases, day } from './records'
 import { ButtonLink, Empty, href, Status } from './ui'
 import './asset-graph.css'
 
@@ -46,11 +46,11 @@ export const endpointLabels: Record<string, [string, LucideIcon]> = {
   'AC-273': ['/admin/settings', FilePenLine],
 }
 const collections = [
-  { area: 'Access Control', icon: BookOpenText },
-  { area: 'Business Logic', icon: ReceiptText },
-  { area: 'Session Security', icon: Archive },
-  { area: 'Input Handling', icon: Landmark },
-  { area: 'Client-Side', icon: Bell },
+  { area: 'api.northstar.test', icon: BookOpenText },
+  { area: 'app.northstar.test', icon: ReceiptText },
+  { area: 'auth.northstar.test', icon: Archive },
+  { area: 'partner.northstar.test', icon: Landmark },
+  { area: 'widgets.northstar.test', icon: Bell },
 ]
 // Centers in bubble diameters from the middle of the canvas (wide x/y, narrow x/y).
 // Stable positions keep the same clusters together when the search changes.
@@ -70,7 +70,7 @@ const centers: Record<string, [number, number, number, number]> = {
 }
 
 const archive = collections.map((group) => {
-  const items = cases.filter((c) => c.area === group.area)
+  const items = cases.filter((c) => assetFor[c.record] === group.area)
   return { ...group, items, total: items.length }
 })
 const tally = (n: number, one: string, many = one + 's') => n + ' ' + (n === 1 ? one : many)
@@ -88,7 +88,7 @@ export function AssetGraph({ id }: { id: string }) {
     .map((g) => ({
       ...g,
       items: g.items.filter((c) =>
-        [c.record, c.id, c.area, c.title, c.owner, c.state, endpointLabels[c.record][0]].some((value) =>
+        [c.record, c.id, c.area, assetFor[c.record], c.title, c.owner, c.state, endpointLabels[c.record][0]].some((value) =>
           value.toLowerCase().includes(q),
         ),
       ),
@@ -100,7 +100,7 @@ export function AssetGraph({ id }: { id: string }) {
   const requested = matching.find((c) => c.record === id)
   const selectedGroup = shown.find((g) => g.area === id)
   const selected = root || selectedGroup ? undefined : (requested ?? matching[0])
-  const group = selectedGroup ?? shown.find((g) => g.area === selected?.area)
+  const group = selectedGroup ?? shown.find((g) => g.area === assetFor[selected?.record ?? ''])
   const GroupIcon = group?.icon ?? Archive
   const hasSelection = (key: string) => key === (selected?.record ?? group?.area ?? 'archive')
   const goToPanel = () => {
@@ -160,7 +160,7 @@ export function AssetGraph({ id }: { id: string }) {
           </div>
         ))}
       </div>
-      <div className="ag-legend" role="group" aria-label="Class legend">
+      <div className="ag-legend" role="group" aria-label="Asset legend">
         <strong>Legend</strong>
         {shown.map((g) => (
           <a
@@ -184,7 +184,7 @@ export function AssetGraph({ id }: { id: string }) {
     </>
   )
   const rows = (
-    <div className="ag-list" role="list" aria-label="Endpoints by class">
+    <div className="ag-list" role="list" aria-label="Endpoints by asset">
       {shown.map((g) => (
         <div key={g.area} data-area={g.area} role="listitem">
           <a
@@ -229,12 +229,12 @@ export function AssetGraph({ id }: { id: string }) {
         <div className="ag-kicker">
           <GroupIcon size={17} />
           {selected ? (
-            <a href={link(selected.area)}>
-              {selected.area}
+            <a href={link(assetFor[selected.record])}>
+              {assetFor[selected.record]}
               <ArrowUpRight size={13} />
             </a>
           ) : group ? (
-            'Class'
+            'Asset'
           ) : (
             'Archive'
           )}
@@ -259,7 +259,7 @@ export function AssetGraph({ id }: { id: string }) {
           </p>
         ) : (
           <p>
-            {tally(matching.length, 'endpoint')} across {tally(shown.length, 'class', 'classes')}. Each observed
+            {tally(matching.length, 'endpoint')} across {tally(shown.length, 'asset')}. Each observed
             endpoint is linked to its verification finding.
           </p>
         )}
@@ -297,7 +297,7 @@ export function AssetGraph({ id }: { id: string }) {
         {group ? (
           <>
             <h3>{selected ? 'Also in ' + group.area : 'Endpoints in ' + group.area}</h3>
-            {related.length === 0 && <p>No other matches in this class.</p>}
+            {related.length === 0 && <p>No other matches in this asset.</p>}
             {related.map((c) => {
               const [name, Icon] = endpointLabels[c.record]
               return (
@@ -321,7 +321,7 @@ export function AssetGraph({ id }: { id: string }) {
           </>
         ) : (
           <>
-            <h3>Classes</h3>
+            <h3>Assets</h3>
             {shown.map((g) => (
               <a className="ag-relatedLink" key={g.area} data-area={g.area} href={link(g.area)}>
                 <g.icon size={17} />
@@ -338,7 +338,7 @@ export function AssetGraph({ id }: { id: string }) {
           ) : group ? (
             <a className="btn" href={link('archive')} onClick={reset}>
               <Boxes size={15} />
-              View all classes
+              View all assets
             </a>
           ) : (
             <ButtonLink to={href('Cases')}>View findings</ButtonLink>
@@ -384,11 +384,11 @@ export function AssetGraph({ id }: { id: string }) {
           <label className="pick">
             <ListFilter size={16} />
             <select
-              aria-label="Filter by class"
+              aria-label="Filter by asset"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
             >
-              <option value="">All classes</option>
+              <option value="">All assets</option>
               {archive.map((g) => (
                 <option key={g.area}>{g.area}</option>
               ))}
@@ -423,13 +423,13 @@ export function AssetGraph({ id }: { id: string }) {
                   href={link('archive')}
                   aria-current={root || undefined}
                   onClick={goToPanel}
-                  title="View class summary"
+                  title="View asset summary"
                 >
-                  {tally(shown.length, 'class', 'classes')}
+                  {tally(shown.length, 'asset')}
                   <ArrowUpRight size={13} />
                 </a>
               ) : (
-                <span>0 classes</span>
+                <span>0 assets</span>
               )}
             </div>
           </div>

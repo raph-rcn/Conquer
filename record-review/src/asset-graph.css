@@ -9,19 +9,19 @@
 .dark .ag-page {
   --berry: #f795ca;
 }
-.ag-page [data-area='Access Control'] {
+.ag-page [data-area='api.northstar.test'] {
   --tone: var(--brand);
 }
-.ag-page [data-area='Business Logic'] {
+.ag-page [data-area='app.northstar.test'] {
   --tone: var(--blue);
 }
-.ag-page [data-area='Client-Side'] {
+.ag-page [data-area='widgets.northstar.test'] {
   --tone: var(--berry);
 }
-.ag-page [data-area='Session Security'] {
+.ag-page [data-area='auth.northstar.test'] {
   --tone: var(--amber);
 }
-.ag-page [data-area='Input Handling'] {
+.ag-page [data-area='partner.northstar.test'] {
   --tone: var(--green);
 }
 .ag-filters,

@@ -359,7 +359,7 @@ export function Orchestration() {
           <div className="eyebrow">
             <code>IR-284</code>
             <span />
-            Cross-tenant export
+            Active swarm
           </div>
           <h1>Orchestration</h1>
         </div>
@@ -505,10 +505,10 @@ export function Orchestration() {
           </div>
           <div className="or-history">
             <div className="bar">
-              <h2>Run changes</h2>
+              <h2>Swarm activity</h2>
               <span className="muted">UTC</span>
             </div>
-            <div className="or-feed" ref={history} role="group" aria-label="Run changes">
+            <div className="or-feed" ref={history} role="group" aria-label="Swarm activity">
               {entries
                 .map((event, i) => {
                   const helper = helpers[event.who],

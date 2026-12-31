@@ -1,0 +1,75 @@
+# Disposable local-only worker egress experiment. No host ports are published.
+x-harness: &harness
+  image: swarm-pentest-isolation-lab:local
+  build: .
+  entrypoint: ["python", "-m", "swarm_harness.isolated_worker_lab"]
+  read_only: true
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=16m
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: swarm_isolation
+      POSTGRES_USER: swarm_isolation
+      POSTGRES_PASSWORD: local_disposable_fixture_only
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U swarm_isolation -d swarm_isolation"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+    networks: [target_net]
+    volumes:
+      - db_data:/var/lib/postgresql/data
+
+  target:
+    <<: *harness
+    command: ["target"]
+    networks: [target_net]
+
+  relay:
+    <<: *harness
+    command: ["relay"]
+    user: "0:0" # Writes the single-use grant into a Docker-managed volume.
+    depends_on:
+      postgres:
+        condition: service_healthy
+      target:
+        condition: service_started
+    environment:
+      ISOLATION_DATABASE_URL: postgresql://swarm_isolation:local_disposable_fixture_only@postgres:5432/swarm_isolation
+      ISOLATION_GRANT_PATH: /grant/grant.json
+    networks: [target_net, worker_net]
+    volumes:
+      - grant_data:/grant
+
+  worker:
+    <<: *harness
+    command: ["worker"]
+    depends_on:
+      relay:
+        condition: service_started
+    environment:
+      ISOLATION_GRANT_PATH: /grant/grant.json
+      ISOLATION_HOST_PROBE_PORT: ${ISOLATION_HOST_PROBE_PORT:-0}
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    networks: [worker_net]
+    volumes:
+      - grant_data:/grant:ro
+
+networks:
+  target_net:
+    internal: true
+  worker_net:
+    internal: true
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+
+volumes:
+  db_data:
+  grant_data:

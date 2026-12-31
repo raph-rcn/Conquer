@@ -1,0 +1,136 @@
+
+Here is the end-to-end execution flow of your fully built autonomous pentesting harness, showing how the deterministic control plane, the stigmergic SQLite WAL Blackboard, the mitmproxy safety firewall, and the multi-model swarm interact from start to finish without human intervention:
+
+text
+====================================================================================================
+  [START] CLI LAUNCH: `uv run audit --target target.com --policy config/scope_policy.yaml`
+====================================================================================================
+                                                 │
+                                                 ▼
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│  PHASE 0: DETERMINISTIC PREFLIGHT & HARD GUARDRAILS (Pure Python — Zero LLM Calls)               │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│  1. Verify API Keys (SecurityTrails, Merklemap, Shodan, URLScan, OTX, VirusTotal)                │
+│  2. Ping Core MCP Mesh:                                                                          │
+│     ├── [Caido MCP]         (GraphQL API :8080 + HTTP History + Replay Engine)                   │
+│     ├── [Playwright CDP]    (Headed Chromium Profiles: Unauth | User_A | User_B | Admin)         │
+│     ├── [Interactsh MCP]    (Remote €4 VPS OAST DNS/HTTP/SMTP Listener)                          │
+│     └── [Identity/Inbox]    (Gmail/IMAP OTP Reader + TOTP Generator)                             │
+│  3. Egress & Policy Probe:                                                                       │
+│     ├── Send test request to http://169.254.169.254/ via mitmproxy ──► MUST return 403 BLOCKED   │
+│     ├── Verify active scan traffic exits via €4 VPS WireGuard/SOCKS5 IP (never home M2 IP)       │
+│     └── Capture target root HTTP 200 baseline fingerprint + verify LiteLLM spend caps active     │
+└────────────────────────────────────────────────┬─────────────────────────────────────────────────┘
+                                                 │
+                                     [GATE 0->1: ALL GREEN?]
+                                      ├── NO  ──► HALT & ALERT OPERATOR
+                                      └── YES ──►
+                                                 ▼
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│  PHASE 1: ASYNCHRONOUS RECONNAISSANCE & ATTACK GRAPH INGESTION (Python DAG + ReconFTW)            │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│  [Stage 1: Perimeter]   Subfinder + Amass + Alterx + Puredns | RDAP + Merklemap + Shodan +       │
+│                         SecurityTrails (Origin IP) | Asnmap + Naabu | Cloud_enum + Favicon mmh3  │
+│  [Stage 2: OSINT/Leaks] Gau + Waymore | TruffleHog/Gitleaks + Porch-pirate | APK/IPA Jsluice     │
+│  [Stage 3: Client JS]   Katana (Playwright) + Gospider + Sourcemapper + Next.js _buildManifest   │
+│                         └──► Jsluice AST ──► [Claude Opus / Hermes 4.3] Synthesizes OpenAPI 3.1  │
+│  [Stage 4: Shadow API]  CeWL + Ffuf + Kiterunner + Arjun/x8 + Clairvoyance (GraphQL) + gRPC      │
+│  [Stage 5: Visual/Edge] Httpx + Gowitness + Smuggler (CL.TE / TE.CL / H2.CL Desync Fingerprints) │
+│                                                │                                                 │
+│                                                ▼                                                 │
+│               ╔═════════════════════════════════════════════════════════════════╗                │
+│               ║  SQLITE WAL BLACKBOARD (Attack Graph MCP)                       ║                │
+│               ║  Subdomain ─► IP ─► Port ─► Endpoint ─► Param ─► JS_AST ─► Role ║                │
+│               ╚═════════════════════════════════════════════════════════════════╝                │
+└────────────────────────────────────────────────┬─────────────────────────────────────────────────┘
+                                                 │
+                             [GATE 1->2: JS Routes vs Crawled Converged?]
+                              ├── NO  ──► Re-crawl missing JS routes
+                              └── YES ──►
+                                                 ▼
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│  PHASE 2: STATEFUL MAPPING & DIFFERENTIAL AUTHZ ENGINE                                           │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│  1. Multi-Persona Login & Anti-Bot Sync:                                                         │
+│     └── Playwright CDP solves Turnstile/DataDome/SSO ──► Exports cf_clearance & JWTs to Caido    │
+│     └── Background Watchdog Daemon starts (auto-refreshes expired 401/JWT tokens via pyotp/IMAP) │
+│  2. Authenticated State-Machine Traversal [DeepSeek V4.1 Flash + Playwright + Caido MCP]:        │
+│     └── Exercises all User_A UI flows + WebSockets/SSE; re-extracts any auth-gated JS chunks     │
+│     └── [Claude Opus] models multi-step state invariants (Cart ─► Coupon ─► Webhook)             │
+│  3. Cross-Persona Differential Replay Matrix (Caido Replay + DeepSeek Flash Semantic Diff):      │
+│     └── Replays every User_A request & WS room ID as: [1. Unauth] [2. User_B] [3. Low_Priv]      │
+│     └── Flags [CONFIRMED_LEAK] / [BLIND_STATE_CHANGE] / [METADATA_ORACLE] ──► Writes Graph Edges │
+│  4. Sink Tagging & Pheromone Scoring:                                                            │
+│     └── Tags params (SSRF, SSTI, SQLi, Mass Assignment, H2 Race) & ranks top Impact×Reachability │
+└────────────────────────────────────────────────┬─────────────────────────────────────────────────┘
+                                                 │
+                           [GATE 2->3: 100% Auth Endpoints Diffed?]
+                            ├── NO  ──► Complete remaining persona replays
+                            └── YES ──►
+                                                 ▼
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│  PHASE 3: AUTONOMOUS EXPLOITATION SWARM & ZERO-HALLUCINATION VERIFICATION LOOP                   │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                  │
+│   ┌──────────────────────────────────────────────────────────────────────────────────────────┐   │
+│   │  TACTICAL DISPATCHER (LangGraph Supervisor + Claude Opus "Chain Architect")              │   │
+│   │  • Queries Blackboard for top pheromone-weighted UNTESTED nodes & multi-step chain paths │   │
+│   │  • Emits typed Pydantic MissionTickets (scoped target, hypothesis, allowed MCP tools)    │   │
+│   └────────────────────────────┬─────────────────────────────────────────────────────────────┘   │
+│                                │ LangGraph Send() Fan-Out (Bounded: max 5 parallel workers)      │
+│          ┌─────────────────────┼─────────────────────┬─────────────────────┐                     │
+│          ▼                     ▼                     ▼                     ▼                     │
+│   ┌─────────────┐       ┌─────────────┐       ┌─────────────┐       ┌─────────────┐              │
+│   │  WORKER 1   │       │  WORKER 2   │       │  WORKER 3   │       │  WORKER 4   │              │
+│   │ Hermes 4.3  │       │ DeepSeek 4.1│       │ Hermes 4.3  │       │ DeepSeek 4.1│              │
+│   │ (SSRF/OAST) │       │ (BOLA/Chain)│       │ (DOM/Proto) │       │ (H2 Race/JS)│              │
+│   └──────┬──────┘       └──────┬──────┘       └──────┬──────┘       └──────┬──────┘              │
+│          │                     │                     │                     │                     │
+│          └─────────────────────┴──────────┬──────────┴─────────────────────┘                     │
+│                                           ▼                                                      │
+│                   ┌───────────────────────────────────────────────┐                              │
+│                   │  RUNTIME WATCHDOGS & MITMPROXY POLICY SHIELD  │                              │
+│                   │  • Repeat-Call Breaker (3x same call = kill)  │                              │
+│                   │  • Cap: 15 turns / 45k tokens / 8m per ticket │                              │
+│                   │  • Out-of-scope / DELETE ─► 403 Synthetic Skip│                              │
+│                   │  • WAF 429 burst ─► Auto-throttle 5 ─► 1 worker│                             │
+│                   └───────────────────────┬───────────────────────┘                              │
+│                                           │ Workers terminate & return MissionReport             │
+│                                           ▼                                                      │
+│  ┌────────────────────────────────────────────────────────────────────────────────────────────┐  │
+│  │  REACTIVE BLACKBOARD HOOKS & PEER HANDOFFS                                                 │  │
+│  │  • [NEED_JS_DECODE]     ──► Routes JS chunk to Claude Opus ──► Writes Python helper to DB  │  │
+│  │  • [CONFIRMED_PRIMITIVE]──► Boosts pheromone weight ──► Chain Architect links Low─►Critical│  │
+│  │  • [COVERAGE_AUDITOR]   ──► Runs every 15m (read-only) ──► Injects missed route tickets    │  │
+│  └────────────────────────────────────────┬───────────────────────────────────────────────────┘  │
+│                                           │                                                      │
+│                            [CANDIDATE VULNERABILITY FOUND?]                                      │
+│                                           │ YES                                                  │
+│                                           ▼                                                      │
+│  ┌────────────────────────────────────────────────────────────────────────────────────────────┐  │
+Use code with caution.
+
+
+│ │ STATELESS COLD VERIFIER GATE (DeepSeek V4.1 Flash — Zero Prior Chat Context) │ │
+│ │ • Receives ONLY cold curl/Python PoC script + Interactsh ID / Playwright trace │ │
+│ │ • Executes PoC twice in clean sandbox container │ │
+│ │ ├── PASSES (2/2) ──► Marked [VERIFIED_FINDING] + Pheromone Surge on Neighbor Nodes │ │
+│ │ └── FAILS ──► Isolated as [UNVERIFIED_ANOMALY] (excluded from main report) │ │
+│ └────────────────────────────────────────┬───────────────────────────────────────────────────┘ │
+│ │ │
+│ [GATE 3 EXIT: UNTESTED High-Priority Nodes == 0?] │
+│ ├── NO ──► Loop back to Tactical Dispatcher │
+│ └── YES ──► │
+└───────────────────────────────────────────┼──────────────────────────────────────────────────────┘
+│
+▼
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ PHASE 4: STATE HYGIENE, REPORTING & ARCHITECTURAL REMEDIATION │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ 1. Teardown & Cleanup Manifest: Reverts test webhooks/dummy accounts or logs cleanup steps │
+│ 2. Final Coverage Scorecard: Prints JS-vs-Crawled %, AuthZ Matrix %, and Hypothesis Audit % │
+│ 3. Report Synthesis [Claude Opus / GPT]: │
+│ └── Outputs CVSS v4.0 + CWE findings, verified PoCs, exploit chains, & stack-specific fixes │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+│
+▼

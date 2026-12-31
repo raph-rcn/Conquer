@@ -221,3 +221,13 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Conquer local credentials and generated evidence
+.env.*
+!.env.example
+artifacts/
+*.key
+*.pem
+*.sqlite3
+.DS_Store
+node_modules/

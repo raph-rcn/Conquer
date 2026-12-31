@@ -1,0 +1,70 @@
+Issues I have encountered in the past during pentesting, with AI:
+
+
+A. Catching "Phantom Failures" (Missing Headers, Cookies, or CSRF Tokens)
+LLMs frequently report "payload failed" when they actually forgot to attach a Bearer token, session cookie, Content-Type: application/json, or CSRF header.
+* How to enforce it: Never let Hermes trust a sub-agent's text summary. Require the MITM Transcript Auditor sub-agent to pull the exact raw HTTP request/response pair from ARTEX's proxy database (127.0.0.1:8788) for every failed attempt and verify:
+    1. Did the request include valid auth cookies/headers from the active session jar?
+    2. Was the payload reflected/parsed in the expected parameter format (JSON vs. form-urlencoded)?
+    3. If any auth/header state was missing, Hermes automatically rejects the sub-agent's conclusion and re-dispatches the test with the corrected request template.
+
+B. Downgrading Inflated Findings & Insisting on Exploit Chaining
+LLMs love reporting informational issues (open redirects, CORS wildcards, self-XSS, verbose errors) as high severity.
+* How to enforce it: Add a Mandatory Severity & Chaining Gate to your Hermes orchestrator skill:
+    * Auto-Downgrade Rule: If a finding is an open redirect, CORS misconfiguration, HTML injection, low-impact IDOR (e.g., reading non-sensitive metadata), or missing rate limit, Hermes marks it UNVERIFIED_PRIMITIVE rather than a reportable bug.
+    * Escalation Loop: Hermes immediately spawns an Impact Escalator sub-agent with a strict mandate: "Treat this primitive as a stepping stone. Check if it can be chained with OAuth redirect_uri validation, SSRF, account takeover, privilege escalation, or cross-tenant data access. Do not close the task until at least 3 chaining hypotheses have been tested against the live target."
+    * Payload Coverage Audit: Before allowing a worker to mark an endpoint "clean," Hermes checks a structured checklist (encoding variants, HTTP method overrides X-HTTP-Method-Override, parameter pollution, JSON type juggling, header injection) against the MITM proxy logs to confirm untested variants are actually tried.
+
+C. Autonomous Test User Creation (+alias Emails & Shared Passwords)
+For testing IDORs, broken access control (BAC), and multi-tenant isolation, agents need at least two distinct user roles (User_A and User_B) without waiting on you.
+* How to implement it safely:
+    1. Plus-Addressing & Catch-All: Give Hermes a dedicated researcher email (e.g., yourhandle+artex1@gmail.com, yourhandle+artex2@gmail.com) and your standard test password (Pentest1234) in ~/.hermes/.env (TEST_EMAIL_BASE, TEST_PASSWORD).
+    2. Automated Email Verification: Connect Hermes to a dedicated Gmail/IMAP inbox via an IMAP MCP server or Python script so when a sub-agent registers yourhandle+artex1@gmail.com, it automatically fetches the verification link or 6-digit OTP code from your inbox, completes signup, and saves the resulting session token/cookies to a shared local state file (/tmp/artex_sessions.json).
+    3. Hard Account Cap: Restrict the Account Manager sub-agent to creating at most 2–3 test accounts per target so it never triggers anti-spam account-creation bans or violates bug bounty rules against mass account creation.
+
+D. Handling CAPTCHAs
+
+Most everyday CAPTCHAs trigger because headless Chromium leaks obvious automation fingerprints (navigator.webdriver = true, missing plugins, or fresh empty profiles).
+* Use persistent browser profiles (user_data_dir): Instead of launching a clean ephemeral browser every run, have Playwright/Hermes launch with a dedicated local profile directory (~/.hermes/chrome-profile). Because it retains normal cookies, cache, and history, sites treat it as a returning user and rarely show challenges.
+* Use stealth drivers (patchright or camoufox): Standard Playwright is easily fingerprinted by Cloudflare Turnstile and DataDome. Dropping in Patchright (a drop-in stealth fork of Playwright) or Camoufox (a hardened Firefox build for automation) passes the vast majority of passive browser checks automatically without needing a paid solver.
+*
+When a site still presents an active challenge (reCAPTCHA v2/v3, hCaptcha, Cloudflare Turnstile, or AWS WAF), you can connect a solver API directly to your local Playwright scripts or Hermes skill:
+
+Provider	Best For	Approx. Cost	Integration Method
+CapSolver	Fast AI-based solving for Turnstile, reCAPTCHA v2/v3, and AWS WAF	~$0.80 – $2.50 per 1,000 solves	REST API (https://capsolver.com) or unpacked Chrome extension in Playwright
+2Captcha	Complex image/slider puzzles and niche regional CAPTCHAs (hybrid AI + human)	~$1.00 – $3.00 per 1,000 solves	REST API (2captcha.com) or official Playwright/Puppeteer extension
+2. Layer 2: Wire Up a CAPTCHA Solver API for Hermes (Pay-As-You-Go)
+
+Easiest Zero-Code Way to Add It to Playwright
+Both CapSolver and 2Captcha offer an official Chrome extension that you can load directly into your persistent Playwright Chromium profile (--load-extension=/path/to/solver-extension):
+1. Add your API key to the extension's config file once.
+2. Whenever Hermes's browser sub-agent navigates to a page with a CAPTCHA, the extension automatically detects the widget, sends the sitekey/challenge to the API, injects the solved token, and clicks submit—without your LLM needing to waste tokens taking screenshots or clicking grids.
+
+
+E. sub-agents headless browser control (via Playwright) is essential for modern web applications
+
+you should treat browser automation as a targeted surgical tool rather than your primary scanner, because running full browsers is much slower and heavier on RAM and LLM tokens than raw HTTP requests.
+
+Where Browser Interaction Adds Real Value
+* SPA Authentication & Dynamic Tokens (React, Next.js, Vue, Auth0/Okta). Many modern apps compute PKCE verifiers, short-lived JWTs, or custom X-CSRF-Token headers inside obfuscated JavaScript before calling /api/.... A Playwright sub-agent can log in once through the real UI, capture the resulting localStorage, sessionStorage, and HttpOnly cookies into /tmp/artex_sessions.json, and hand those clean tokens back to ARTEX's fast HTTP workers.
+* Multi-Step Business Logic & State Machines. Complex checkout flows, role-invitation wizards, OAuth consent screens, and WebSocket-driven dashboards often require specific UI state transitions that are brittle to replicate via raw curl calls.
+* Confirming Client-Side Vulnerabilities (Stored/DOM XSS, Clickjacking, Open Redirects). Instead of guessing whether a reflected payload executes inside a modern framework, a browser sub-agent can load the URL, attach a console/dialog/DOM-mutation listener, and verify actual JavaScript execution—eliminating false positives before you write a report.
+* Discovering Hidden Endpoints & GraphQL Operations. Navigating through a logged-in app in a headless browser while routing traffic through ARTEX's MITM proxy (127.0.0.1:8788) automatically populates ARTEX's asset graph with real frontend API calls, headers, and payloads that static crawlers never see.
+
+Where You Should NOT Use a Browser
+* Fuzzing, Parameter Discovery, or IDOR Iteration. Never make a browser loop through 500 user IDs or fuzz parameters—it takes seconds per request and fills DeepSeek V4.1 Flash's context window with massive DOM snapshots. Use Playwright to capture the authenticated session and request template, then let ARTEX's Go/HTTP workers replay and mutate the raw API calls at high speed.
+* Keep Concurrency Tight on Your M2 Pro. Each headless Chromium instance consumes roughly 300–600 MB of RAM. Cap browser sub-agents to 1–2 concurrent instances on your MacBook so they do not starve Docker or PostgreSQL.
+
+Clean "Browser + MITM Proxy" Setup for Hermes & ARTEX
+Both Hermes Agent (via built-in browser tools or Playwright MCP) and ARTEX workers can route headless Chromium through ARTEX's recording proxy on 127.0.0.1:8788:
+1. Route Playwright through 127.0.0.1:8788 (with ignore_https_errors=True): Every click, form submission, and background XHR/fetch call made by the browser sub-agent gets automatically recorded into ARTEX's database.
+2. Extract DOM minimally: Configure your browser sub-agent skill to extract only interactive elements (input, button, a, form) or specific network responses rather than dumping raw multi-megabyte HTML pages into RouterHub.
+
+
+
+
+
+4. Practical M2 Pro Guardrail for RouterHub
+
+Running 3–4 concurrent Hermes sub-agents alongside ARTEX means multiple prompts hitting RouterHub simultaneously:
+* Keep ARTEX's internal worker concurrency set to 1 or 2 when Hermes is actively delegating verification sub-agents, and set max_iterations on each delegate_task call (e.g., 15–20 turns) so a stubborn sub-agent cannot loop endlessly on a dead endpoint.

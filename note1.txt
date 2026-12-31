@@ -1,0 +1,152 @@
+State-of-the-Art Autonomous Black-Box Web Pentesting Architecture
+
+Phase 0 — Preflight Verification, Guardrails & Core MCP Mesh
+Before initiating reconnaissance or any active probing, verify that every condition below is satisfied. If any condition fails, halt immediately.
+
+Preflight Checklist
+* API Keys & Intelligence Quotas: Verify that every configured API key for reconnaissance and intelligence tools (SecurityTrails, Merklemap, Shodan, Censys, URLScan, AlienVault OTX, VirusTotal) is active, authenticated, and within quota.
+* Identity, Inbox & Anti-Bot Clearance: Verify that the Identity & Inbox MCP (Gmail/IMAP OTP and magic-link reader, TOTP generator), SSO flows, and anti-bot challenge handling (Cloudflare Turnstile, DataDome, Akamai Bot Manager, reCAPTCHA via persistent headed Chromium CDP) are operational.
+* Out-of-Band Callback Infrastructure (OAST): Verify that the self-hosted Interactsh server (publicly routable VPS with authoritative DNS NS records) and Interactsh MCP client are up and receiving test DNS/HTTP callbacks.
+* Traffic Interception & Proxy Tooling: Verify that Caido (and Burp Suite Pro if used) is running and its MCP / GraphQL integration responds cleanly to agent queries.
+* Hard Scope & Egress Isolation: Verify that the upstream egress proxy (mitmproxy / Envoy) enforces the strict target domain/IP allowlist and blocks RFC1918 internal networks and cloud metadata endpoints (169.254.169.254).
+* Clean Scanner Egress & WAF Baseline: Confirm active scanning traffic routes through the isolated VPS WireGuard/SOCKS5 exit IP rather than your primary host IP, and capture a baseline HTTP 200 OK fingerprint to detect mid-run WAF interstitial blocks (403 / 1020).
+* LLM Routing & Circuit Breakers: Confirm LiteLLM routing (splitting structural reasoning on Claude Opus / GPT from zero-refusal execution on Hermes 4.3 36B / DeepSeek V4.1), per-engagement spend caps, and max-step loop circuit breakers are active.
+
+Core MCP Tool Mesh (Active Across Phases 1–3)
+1. Playwright / Chrome DevTools MCP (Dual-Context & CDP-Attached): Runs isolated browser contexts (Attacker A, Victim B, Admin/Unauth) attached via CDP to a persistent headed Chromium profile to handle OAuth/OIDC redirects, WebSockets, localStorage/IndexedDB, and Turnstile/DataDome challenges—syncing fresh cf_clearance and sensor cookies directly into Caido's session jar.
+2. Caido MCP (Central Traffic & Replay Engine): Acts as the central nervous system. All Playwright and CLI traffic routes through Caido. Agents query Caido's HTTP history via GraphQL/MCP to inspect raw requests, replay modified tokens, and launch high-speed fuzzing or HTTP/2 single-packet race condition attacks.
+3. Self-Hosted Interactsh MCP (OAST): Provides unique correlation-ID-tagged DNS, HTTP, SMTP, and LDAP callback URLs to verify blind SSRF, blind XXE, blind XSS, and out-of-band command/template injection.
+4. Targeted CLI Sandbox MCP: Isolated container housing nuclei, sqlmap (invoked strictly on high-confidence candidates), jwt_tool, smuggler, and Python (httpx/aiohttp) for custom exploit verification scripts.
+
+
+
+Phase 1 — Reconnaissance & Attack Graph Construction
+Reconnaissance is executed as an asynchronous, continuous ingestion pipeline that converts opaque black-box targets into a structured, queryable attack graph before any offensive payloads are fired.
+
+Stage 1: Perimeter, ASN & Cloud-Native Asset Discovery
+* Passive + Active Subdomain & DNS Enumeration: Combine Subfinder + Amass (passive sources) with Alterx (smart permutation generation based on target naming patterns), resolved at high speed via Puredns + MassDNS using fresh, validated public resolvers (trickest/resolvers) and wildcard filtering.
+* Direct Intelligence & Historical DNS Pivoting:
+    * Query Merklemap (real-time Certificate Transparency logs), SecurityTrails (historical A/AAAA/MX/NS records and infrastructure lineage), Shodan (service banners, TLS certificates, exposed ports), crt.sh, Certspotter (SSLMate), and Sublist3r.
+    * Use RDAP (rdap.org bootstrap—modern JSON replacement for WHOIS with no API key required) and HackerTarget (hostsearch, reverse IP, DNS lookups) for zero-quota registration and DNS intelligence.
+    * Pull historical A records prior to CDN onboarding (Cloudflare/Akamai/Fastly) to uncover real origin IP addresses for direct Host-header WAF bypass testing.
+* ASN, CIDR & Cloud Bucket Mapping: Use Asnmap + Mapcidr + Naabu (rate-limited port scanning across non-standard web ports such as 3000, 8080, 8443, 9000, 9200). Run Cloud_enum or S3Scanner to identify exposed AWS S3, GCP, and Azure storage buckets tied to the target's brand and domains.
+* Favicon Hashing & TLS Certificate Pivoting:
+    * Compute the target's favicon mmh3 hash (favfreak / Python mmh3) and query Shodan / Censys / FOFA to uncover unlinked origin IPs and staging clones.
+    * Inspect TLS Subject Alternative Names (SANs) and organization fields via Tlsx to uncover adjacent acquired domains.
+
+
+Stage 2: Historical, OSINT & Companion Binary Leak Mining
+* Historical URL & Parameter Harvesting: Aggregate archived URLs from Gau + Waymore (Wayback Machine, Common Crawl, AlienVault OTX, URLScan) to recover retired /api/v1/ endpoints, forgotten .bak/.env/.zip archives, and legacy debug parameters still live in production.
+* Public Code & Secret Exposure: Run TruffleHog and Gitleaks across GitHub/GitLab organizations, public Postman workspaces (Porch-pirate), and Docker Hub registries linked to the target to uncover leaked keys, internal hostnames, and Swagger/OpenAPI collections.
+* Companion Mobile & Desktop Binary Extraction: If the target publishes Android/iOS or Electron apps, pull public binaries (apkeep / ipatool) and run apktool + jadx + jsluice to extract undocumented backend API routes, feature flags, and legacy endpoints absent from the web bundle.
+
+Stage 3: Deep Client-Side Reverse Engineering
+* Webpack / Vite / Next.js Chunk Unpacking:
+    * Crawl with Katana (headless Playwright mode) + Gospider, intercepting lazy-loaded .js chunks triggered by hidden routes and unauthenticated views.
+    * Check for exposed .js.map source maps and reconstruct original TypeScript/React source trees with sourcemapper.
+    * For Next.js targets, parse _buildManifest.js and _ssgManifest.js to enumerate every client-side route—including routes hidden behind frontend role checks.
+* AST-Based Endpoint, Schema & Logic Extraction:
+    * Run Jsluice (Go Tree-sitter AST parser) + custom AST scripts to extract relative paths, fetch()/axios calls, expected JSON request keys, WebSocket channels, and client-side feature flags (isBeta, role === 'superadmin').
+    * Feed cleaned, deobfuscated JS chunks into Claude Opus / Hermes 4.3 (512K context) to synthesize an OpenAPI 3.1 specification, giving downstream agents a complete map of endpoints, HTTP methods, and parameter schemas.
+
+Stage 4: Shadow API, GraphQL & Hidden Parameter Discovery
+* Context-Aware Content Discovery: Generate a target-specific wordlist using CeWL + tokens scraped from the target's own JS bundles, HTML, and historical URLs, then fuzz with Feroxbuster (recursive) or Ffuf (-ac auto-calibration).
+* RESTful Route & Microservice Discovery: Run Kiterunner with Assetnote API wordlists alongside ffuf to catch verb-specific and nested microservice endpoints (/api/internal/v2/users/{id}/impersonate) missed by standard directory fuzzing.
+* Hidden Parameter Mining (Mass Assignment & Debug Flags): Run Arjun and x8 against high-value API endpoints (POST /api/user, PUT /api/settings, GET /api/search) to uncover hidden query, JSON, and header parameters (?debug=1, {"role":"admin"}, X-Forwarded-Host, X-Original-URL).
+* GraphQL & gRPC Reconstruction:
+    * When GraphQL introspection is disabled, run Clairvoyance or InQL to reconstruct schemas via field-suggestion error messages.
+    * When gRPC-Web or protobuf payloads appear in traffic, run Blackbox-protobuf or grpcurl reflection probes to decode message structures.
+
+Stage 5: Visual, Tech-Stack & Desync Fingerprinting
+* Rich Fingerprinting & Visual Triage: Run Httpx (-tech-detect -title -status-code -cdn -favicon -jarm) paired with Gowitness to capture screenshots and DOM snapshots, clustering visuals to spot outlier admin portals, Grafana/Jenkins/Tomcat instances, and dev environments.
+* Edge-to-Origin & Desync Fingerprinting: Probe reverse-proxy chain behavior (CL.TE, TE.CL, H2.CL HTTP/2 downgrade) using Smuggler to flag edge/origin parser mismatches for Phase 3 testing.
+
+Stage 6: Attack Graph Ingestion & Execution Engine
+* Structured Graph Storage: Store all discovered entities and relationships—Subdomain → IP → Port → Endpoint → Parameter → Calling_JS → Required_Session → Role → Observed_Response—in Neo4j or structured SQLite, exposed to CAI / Hermes Agent via an Attack Graph MCP server.
+* Execution Engine: Execute Stages 1–6 as an asynchronous, resumable DAG (Temporal / Prefect / Python asyncio orchestrating modular ReconFTW + custom API workers) writing directly into the graph.
+
+
+
+Phase 2 — Stateful Mapping, Session Architecture & AuthZ Differential Engine
+Phase 2 bridges passive/active discovery and active exploitation by converting static graph nodes into live, authenticated application states and mapping every privilege boundary.
+
+Stage 1: Multi-Role Session & Identity Orchestration
+* Multi-Persona Browser Context Pool (Playwright MCP): Maintain isolated, persistent browser contexts representing distinct privilege personas—at minimum Unauthenticated, User A (Standard), User B (Peer / Cross-Tenant), and Admin / Elevated Role (when testable).
+* Self-Healing Session Watchdog: Monitor session tokens via Caido (Match & Replace / Workflows) and Playwright MCP. Whenever an API returns 401/403 or a JWT approaches exp, automatically replay the login/refresh flow (including TOTP generation via pyotp or magic-link interception via the Identity & Inbox MCP) so agents never stall mid-test.
+* Anti-Bot Clearance & Identity Sync: Route browser logins through the persistent headed Chromium CDP profile to clear Turnstile/DataDome/Akamai challenges, syncing fresh clearance cookies into Caido's session jar for CLI tools, while leveraging the Identity & Inbox MCP to autonomously self-register User A and User B test accounts when open signup is available.
+* Token & Session Anatomy Audit: Automatically inspect cookies (HttpOnly, Secure, SameSite, domain scope), JWT headers/claims (alg, kid, jku, aud, iss, custom role attributes), and OAuth redirect parameters (state, redirect_uri, scope) via jwt_tool, logging weaknesses into the Attack Graph.
+
+Stage 2: Authenticated State-Machine Crawling & Workflow Capture
+* Agent-Guided Authenticated Traversal (Playwright + Caido MCP): Direct a lightweight navigation agent (DeepSeek V4.1 Flash or Hermes 4.3) to systematically exercise every UI workflow as User A—onboarding, profile edits, team invites, billing/checkout, file uploads, export jobs, webhooks, and API keys—while Caido records every underlying HTTP/2, GraphQL, and WebSocket frame.
+* Real-Time Transport Capture (WebSockets / SSE): Log WebSocket handshakes, subscription frames, and Server-Sent Events alongside HTTP/2 traffic so real-time state mutations are mapped into the graph.
+* Business-Logic State Graph Construction: Feed captured traffic sequences and Phase 1 JS AST snippets into the reasoning planner (Claude Opus / Hermes 4.3) to model multi-step state machines (e.g., POST /api/orders/draft → POST /api/orders/apply-coupon → POST /api/webhooks/payment-confirm) and tag state invariants ("Can Step 3 execute without Step 2?", "Is pricing recalculated server-side?").
+
+Stage 3: Automated Differential Authorization Matrix (BOLA / BFLA / Tenant Isolation)
+* Cross-Persona Replay Engine (Caido Automate / Python MCP): Extract UUIDs, numeric IDs, slugs, and tenant headers from every authenticated request captured under User A, and automatically replay them across four contexts:
+    1. Unauthenticated (strips cookies and Authorization headers)
+    2. User B (Same Role, Different Account/Tenant) (swaps auth tokens while preserving User A's object IDs)
+    3. Low-Privilege Role (tests elevated/admin endpoints uncovered in Phase 1 JS bundles)
+    4. Cross-Tenant Real-Time Channels (replays User A's WebSocket subscription/room identifiers using User B's session token)
+* Semantic Response Diffing: Route response pairs through an LLM semantic diffing worker (DeepSeek V4.1 Flash) instructed to normalize dynamic timestamps, nonces, and request IDs, classifying results into:
+    * [CONFIRMED_LEAK] (User B received User A's PII/object schema with 200 OK)
+    * [BLIND_STATE_CHANGE] (User B triggered a 200/204 state mutation on User A's resource)
+    * [METADATA_ORACLE] (Distinct error messages or timing differentials leaking object existence)
+* Write every confirmed anomaly directly to the Attack Graph as a verified edge (User_B --[ACCESSES]--> User_A_Resource).
+
+Stage 4: Input Sink Classification & Attack-Surface Prioritization
+* Sink & Context Tagging: Enrich every endpoint and parameter in the Attack Graph with contextual vulnerability hypotheses:
+    * URL / Webhook / Avatar / Import params (url, callback, redirect, webhook, feed) → SSRF / Open Redirect / Blind XXE
+    * Template / Report / PDF / Export params (template, html, markdown, filename, query) → SSTI / Local File Read via Headless PDF / Command Injection
+    * Filter / Sort / Search / GraphQL args (orderBy, filter, where, fields) → SQLi / NoSQLi / GraphQL Batching & Aliasing
+    * JSON PATCH/PUT bodies with hidden Phase 1 JS keys (role, is_verified, org_id, credits) → Mass Assignment
+    * State-changing & financial endpoints (redeem, transfer, vote, invite) → HTTP/2 Single-Packet Race Conditions
+* High-Value Target Scoring: Query the graph to rank the top 15–20 attack vectors by Impact × Reachability, queuing them for Phase 3.
+
+
+
+Phase 3 — Autonomous Exploitation, Chaining & Deterministic Verification
+Phase 3 executes hypothesis-driven exploitation against the prioritized Attack Graph queue while enforcing refusal-proof model routing and deterministic proof verification.
+
+Stage 1: Specialized Exploitation Swarm & Refusal-Proof Routing
+* The Chain Architect (Claude Opus 4.8 / 5 — Passive/Structural Framing): Consumes Phase 2 state machines and AuthZ anomalies to design multi-step exploitation chains without emitting raw exploit payloads directly, avoiding corporate classifier false positives.
+* The Payload & Bypass Specialist (Hermes 4.3 36B / DeepSeek V4.1 — Zero-Refusal Execution): Receives the Architect's hypothesis and interacts directly with Caido MCP, Playwright MCP, Interactsh MCP, and the CLI Sandbox MCP to craft context-aware payloads, navigate WAF/parser differentials, and execute active probing without stalls.
+* Guardrail & Scope Enforcement (Envoy / mitmproxy Egress Layer): Enforces hard target domain/IP allowlists, adaptive rate-limiting (backing off automatically on 429/403 WAF responses), and human-in-the-loop approval gates before destructive mutations (DELETE, production billing, or mass account modifications).
+
+Stage 2: Deep Black-Box Vulnerability Verification Modules
+1. Out-of-Band & Blind Primitive Verification (Interactsh MCP):
+    * Generates unique correlation-ID-tagged payloads (<corr_id>.oast.yourdomain.xyz) across DNS, HTTP, SMTP, and LDAP.
+    * Tests blind SSRF (cloud metadata IMDSv1/v2 tricks, DNS rebinding, URL parser confusion such as http://127.0.0.1#@target.com), blind XXE (.svg, .xlsx, .docx, application/xml), and headless PDF/renderer SSRF/LFI (<iframe>, <link rel=import>, file:// in export workflows).
+2. Parser-Differential & Context-Aware Injection:
+    * SSTI & Expression Language Injection: Probes polyglots (${7*7}{{7*7}}<%= 7*7 %>#{7*7}) with mathematical/timing confirmation before verifying non-destructive execution markers (id / hostname).
+    * SQLi / NoSQLi / GraphQL Injection: Uses boolean-differential and statistical time-based verification (comparing median latency across 5 baseline vs. injected requests to defeat network jitter), plus JSON operator injection ({"$ne": null}, {"$gt": ""}) on NoSQL endpoints.
+    * Client-Side & DOM Exploitation (Playwright MCP): Injects canary strings into reflected/stored inputs and inspects live DOM and JS execution contexts inside Playwright—confirming DOM XSS, Prototype Pollution (__proto__[polluted]=1), postMessage origin bypasses, and CSP bypasses via real browser execution.
+3. Concurrency & State-Machine Attacks (Caido Replay / Python HTTP/2 Engine):
+    * Executes HTTP/2 Single-Packet Attacks (synchronizing 20–30 multiplexed streams in a single TCP packet to eliminate network jitter) against state-changing endpoints (coupon redemption, credit transfers, invite acceptance, MFA checks) and verifies post-attack state invariants.
+4. Protocol, Cache & Auth Cryptographic Attacks:
+    * Web Cache Poisoning & Deception: Probes unkeyed headers (X-Forwarded-Host, X-Original-URL, X-Rewrite-URL) and path normalization discrepancies (/api/profile/nonexistent.css) across User A and Unauthenticated contexts.
+    * HTTP Request Smuggling: Validates CL.TE, TE.CL, and H2.CL desync candidates flagged in Phase 1 using safe differential timeout/prefix probes.
+    * JWT & OAuth/OIDC Abuse: Tests alg: none, RS256-to-HS256 key confusion (using public keys harvested from /.well-known/jwks.json), kid path traversal, and OAuth redirect_uri / state fixation flows inside Playwright.
+5. File Upload, Media Pipeline & Infrastructure Takeover Verification:
+    * Upload & Parser Chains: Tests multipart filename path traversal, content-type/magic-byte spoofing, SVG/PDF/ImageMagick/FFmpeg SSRF (mvg:, msl:, HLS playlists), and stored XSS on un-sandboxed attachment domains.
+    * Dangling CNAME / Subdomain Takeover Verification: Safely verifies unclaimed cloud service bindings flagged in Phase 1 (subzy) without claiming production brand assets.
+
+Stage 3: Autonomous Vulnerability Chaining
+* Whenever a low- or medium-severity primitive is confirmed, it is written back to the Attack Graph, triggering the Chain Architect to query for graph paths connecting it to higher-privilege nodes:
+    * Open Redirect (Low) + OAuth redirect_uri loose regex (Medium) → Full Account Takeover via authorization code theft in Playwright.
+    * Self-XSS (Info) + Login/Logout CSRF (Low) → Stored Account Compromise.
+    * Phase 2 BOLA Leak (exposing internal reset_token / org_uuid) + Password Reset / Invite Endpoint → Admin Privilege Escalation.
+
+Stage 4: The Zero-Hallucination "Proof-of-Exploit" Gate
+No finding enters the final report unless it passes deterministic verification:
+1. Mandatory Artifact Requirement: Every finding must attach at least one verifiable proof artifact:
+    * A confirmed Interactsh callback log matching the exact correlation ID.
+    * A standalone, self-contained replay script (curl command or Python httpx PoC) reproducing the vulnerability from a cold start.
+    * A Playwright execution trace / DOM screenshot demonstrating unauthorized state or script execution.
+2. Independent Verifier Sub-Agent: A stateless verification worker (DeepSeek V4.1 Flash) takes only the generated curl/Python PoC script, executes it inside a clean sandbox container against the target, and confirms deterministic reproduction (2 out of 2 runs). Any finding failing cold replay is isolated as UNVERIFIED_ANOMALY for manual triage rather than polluting the primary findings database.
+3. Test-State Hygiene & Cleanup Manifest: Log every persistent mutation created during active verification (dummy webhooks, invited test accounts, exported jobs) and execute an automated teardown routine—or output a structured cleanup manifest—before closing the engagement.
+
+Stage 5: Structured Reporting & Remediation Synthesis
+* Query confirmed Attack Graph nodes and feed the deterministic HTTP request/response pairs, verified PoC scripts, and impact chains to Claude Opus / GPT (framed as defensive engineering documentation) to generate:
+    * Executive & Technical Findings scored with CVSS v4.0, CWE, and OWASP Top 10 / API Top 10.
+    * Exact Reproduction Steps with redacted credentials and copy-pasteable PoC scripts.
+    * Architectural Root-Cause Remediations tailored to the target's detected stack (concrete middleware/framework fixes enforcing object-level ownership, strict schema validation, and cryptographic verification).

@@ -1,0 +1,34 @@
+# Local development only. This network is not a VPS worker egress boundary.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: swarm_harness
+      POSTGRES_USER: swarm_harness
+      POSTGRES_PASSWORD: ${SWARM_DB_PASSWORD:?Set SWARM_DB_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U swarm_harness -d swarm_harness"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  controller:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://swarm_harness:${SWARM_DB_PASSWORD}@postgres:5432/swarm_harness
+    command: ["migrate"]
+    volumes:
+      - artifacts_data:/data/artifacts
+    read_only: true
+    tmpfs:
+      - /tmp
+
+volumes:
+  db_data:
+  artifacts_data:

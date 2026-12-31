@@ -18,6 +18,10 @@ Open [conquer.html](conquer.html) directly in a modern browser. The file include
 
 Conquer is a read-only document archive. The records are fictional and the Orchestration timeline replays a scripted sequence offline. See [the scope and design](review/DESIGN.md), [reference URLs](review/ATLAS.md), [review results and open questions](review/VALIDATION.md) and [visual brief](review/DIRECTION.md).
 
+## Repository inspection
+
+Project notes read in full were `note0.txt`, `note1.txt`, `note2.txt`, `note3.txt`, `note4.txt`, `note5.txt`, `note6.txt`, `note7.txt` and `note8.txt`. The brief in `note0.txt` takes precedence. The three supplied screenshots guided the design. All archive files live under `record-review/`.
+
 ## Reproduce
 
 Node 22 and locally installed Chrome were used. From this folder, run `npm ci` and `npm run build` to compile the offline file. Run `npm run dev` for the local Vite version. Run `npm run check` for interactions, `npm run a11y` for the page scans and token samples, `npm run capture` for the PNG sets, and `npm run guide` for Review.html. Playwright Core uses the local Chrome channel. Third-party notices are under [review/licenses](review/licenses/). Keep the captures folder with the review guide.

@@ -1,0 +1,70 @@
+
+To run a serious, state-of-the-art black-box web penetration test in late 2026, a single autonomous framework like ARTEX isn't enough—the cutting-edge setup is a layered "hybrid" architecture.
+
+Top security teams pair a structured MCP (Model Context Protocol) tool mesh with specialized AI agents for logic/chaining, backed by deterministic dynamic/hybrid scanners so the LLM doesn't waste tokens doing what traditional engines already do faster.
+
+
+1. The Core Architecture: Hybrid Agentic + Deterministic Stack
+Modern web targets (SPAs, GraphQL, microservices, OAuth/OIDC chains, WebSockets) defeat purely automated scanners and naive LLM loops. A cutting-edge stack splits the workload across four layers:
+* Layer 1: Deterministic Recon & Traffic Capture (The Foundation)
+    * Active Proxy & Traffic Bus: Caido (increasingly favored over Burp Suite Pro for modern agentic workflows due to its lightweight Rust backend, GraphQL API, and native automation plugins).
+    * Subdomain, Asset & JS Analysis: subfinder + httpx + katana for headless crawling, paired with AST-based JavaScript bundle analyzers (jsluice / custom Tree-sitter scripts) to extract hidden API routes, GraphQL schemas, and client-side state logic before an LLM ever touches the target.
+* Layer 2: The MCP Tool Mesh (Giving Models Real Hands)
+    * Instead of giving an LLM raw unrestricted bash access where it hallucinates flags, expose specialized, sandboxed MCP servers:
+        * Browser & Session Control: Playwright MCP (or Chrome DevTools MCP) so the agent can render SPAs, solve complex multi-step auth flows, inspect localStorage/IndexedDB, and maintain live authenticated sessions.
+        * Proxy Replay & Fuzzing: Caido/Burp MCP so the agent can read live HTTP history, modify headers/tokens, and fire targeted intruder/replay requests through your authenticated session.
+        * OAST (Out-of-Band) Listener: A self-hosted Interactsh server exposed via MCP so the agent can independently verify blind SSRF, blind XSS, and out-of-band deserialization/XXE.
+* Layer 3: Orchestration & Specialized Agent Harnesses
+    * For Deep Web Vulnerability Discovery & Chaining: Use CAI (Cybersecurity AI), PentestGPT / Shannon, or a patched ARTEX (0.7.2+) fork restricted strictly to the web MCP toolset.
+    * Multi-Role Session Testing (Critical for Web): Run two parallel authenticated contexts (User A and User B, or Admin vs. Low-Priv) fed into an IDOR/BOLA reasoning agent. LLMs excel at comparing two API responses and spotting broken object-level authorization or state-machine bypasses that regex scanners completely miss.
+* Layer 4: Guardrails, State & Memory
+    * Structured State Graph (Neo4j or SQLite/JSON state store): Prevent agent amnesia on massive web apps by storing discovered endpoints, parameters, auth roles, and tested hypotheses in a structured graph rather than a bloated chat context window.
+    * Strict Egress & Scope Proxy: An upstream mitmproxy / Envoy layer enforcing scope allowlists, rate limits (to avoid tripping WAF bans or DoSing staging), and stripping destructive HTTP methods (DELETE, billing endpoints) unless human-approved.
+
+
+
+2. Best Models for Complex Web Pentesting
+Web pentesting requires reading thousands of lines of minified JS/HTML, tracking complex multi-step authentication states, and crafting nuanced payloads (e.g., prototype pollution, JWT confusion, race conditions).
+
+Role in the Stack	Top Model Choice	Why It Leads on Complex Web Apps
+Lead Strategist & Vulnerability Chaining	Claude Opus 4.8 / Opus 5	Best-in-class code comprehension and long-horizon reasoning. Excels at reading deobfuscated frontend JS, mapping business logic flaws, and chaining low-severity leaks into full account takeover.
+Offensive Payload & Exploit Crafting	GPT-5.5-Cyber / GPT-5.6	Purpose-tuned for authorized security workflows; high precision on encoding bypasses, WAF evasion, deserialization gadgets, and custom PoC script generation without false refusals.
+High-Volume Worker (Param Fuzzing / Triage)	DeepSeek V4.1 Flash	Ultra-low latency and cost; ideal for iterating through hundreds of endpoints for IDOR, XSS context analysis, and SSTI probing under the planner's direction.
+100% Local / Air-Gapped Alternative	Qwen 3.5/3.6 Coder (32B+) or DeepSeek V4-Flash	Best local tool-calling reliability when client NDA/compliance forbids sending target source code or traffic to external APIs.
+2. Best Models for Complex Web Pentesting
+
+
+
+In black-box testing, the frontend JavaScript bundle is your source code. Before any AI agent starts attacking, run a deterministic discovery pipeline:
+
+* Perimeter & Shadow API Discovery:  Combine subfinder + httpx + katana (headless mode) with ffuf using context-aware wordlists (SecLists + target-specific permutations) to uncover unlinked staging hosts, admin panels, and legacy API versions (/api/v1/ vs /api/v2/).
+* Client-Side JS Deobfuscation & Schema Extraction: Pull all .js chunks, source maps (.js.map), and WebAssembly files. Run jsluice and Tree-sitter / AST parsers (or clairvoyance for GraphQL introspection bypasses) to extract every hidden route, expected JSON body key, role flag (isAdmin, tier), and hardcoded client secret. Feed this reconstructed "pseudo-API spec" into the agent's memory.
+
+
+
+
+
+To test a modern SPA/API without backend visibility, your orchestrator needs four specific MCP servers:
+
+1. Playwright / Chrome DevTools MCP (Dual-Context): Runs two isolated browser contexts simultaneously (Attacker A and Victim B). It handles complex OAuth/OIDC redirects, CAPTCHAs/anti-bot challenges, WebSockets, and localStorage/cookie session refresh automatically.
+2. Caido MCP (Traffic & Replay Engine): Acts as the central nervous system. All Playwright and CLI traffic routes through Caido. The LLM queries Caido's HTTP history via GraphQL/MCP to inspect raw requests, replay modified tokens, and launch high-speed fuzzing or HTTP/2 single-packet race condition attacks.
+3. Self-Hosted Interactsh MCP (OAST): Essential in black-box testing where you can't see server error logs. Gives the agent unique DNS/HTTP/SMTP callback URLs to confirm blind SSRF, blind XXE, blind XSS, and out-of-band command/template injection.
+4. Targeted CLI Sandbox MCP: Restricted container with nuclei (for fast known-CVE/misconfig sweeps), sqlmap (only invoked by the agent on high-confidence injection candidates), jwt_tool, and Python (httpx/aiohttp) for custom exploit scripts.
+
+
+
+
+
+
+3. What Makes This "Cutting Edge" vs. Standard Pentesting?
+1. Business Logic & AuthZ Automation: Traditional DAST tools (Nuclei, ZAP, Acunetix) find known CVEs and basic injections; an MCP-connected reasoning model inspecting live Playwright + Caido traffic finds multi-step workflow bypasses, race conditions (HTTP/2 single-packet attacks), and cross-tenant IDORs.
+2. White-Box + Black-Box Fusion: If you have source code or client-side JS bundles, pairing Semgrep/CodeQL findings directly with the live Playwright/Caido MCP lets the agent automatically validate whether a static sink is actually reachable and exploitable in production.
+3. Zero-Hallucination Verification: Every finding requires the agent to produce a deterministic, replayable curl command, Python script, or Interactsh callback ID—eliminating false positives before a human ever reviews the report.
+
+Instead of asking Claude Opus or GPT to directly generate raw exploit strings or fire offensive requests—which trips safety classifiers—restrict them to high-level architectural analysis, and delegate the actual offensive probing to models that don't refuse:
+
+* Keep Opus / GPT strictly on "Defensive/Structural Analysis": Feed them deobfuscated frontend JS, OpenAPI/GraphQL schemas, and HTTP response diffs, and prompt them to audit business logic, map state transitions, and identify architectural authorization flaws. Because this looks indistinguishable from code review or QA auditing, CVP/Daybreak tiers rarely refuse it.
+* Route Payload Generation & Fuzzing to Less-Restrictive Models: Configure LiteLLM to automatically route payload crafting, WAF bypass generation, and active exploitation steps to:
+    * DeepSeek V4.1 / V4.1 Flash (API or self-hosted): Significantly lower refusal rates on security testing workflows while maintaining strong tool-calling and HTTP parsing accuracy.
+    * Qwen 3.5 / 3.6 Coder (32B+ or 72B/MoE, self-hosted or via private inference): Virtually zero false-positive refusals on web security tasks (SQLi, SSTI, JWT manipulation, prototype pollution) and strong JSON/MCP tool adherence.
+    * Mistral Large / Codestral (European endpoints): Generally exhibits far lower false-positive refusal rates on authorized security tasks than US frontier models when given clear system-level authorization context.

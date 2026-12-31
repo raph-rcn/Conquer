@@ -1,0 +1,79 @@
+# Disposable target and controller; only the worker joins isolated worker_net.
+x-harness: &harness
+  image: swarm-pentest-isolated-heldout:local
+  build: .
+  entrypoint: ["python", "-m", "swarm_harness.isolated_heldout_runtime"]
+  read_only: true
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=32m
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: isolated_heldout
+      POSTGRES_USER: isolated_heldout
+      POSTGRES_PASSWORD: local_disposable_fixture_only
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U isolated_heldout -d isolated_heldout"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+    networks: [target_net]
+    volumes:
+      - db_data:/var/lib/postgresql/data
+
+  target:
+    <<: *harness
+    command: ["target"]
+    user: "0:0"
+    environment:
+      ISOLATED_CASE_PATH: /run/target/case.json
+    networks: [target_net]
+    volumes:
+      - ${ISOLATED_TARGET_DIR:?disposable target directory required}:/run/target:ro
+
+  controller:
+    <<: *harness
+    command: ["controller"]
+    user: "0:0"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      target:
+        condition: service_started
+    environment:
+      ISOLATED_DATABASE_URL: postgresql://isolated_heldout:local_disposable_fixture_only@postgres:5432/isolated_heldout
+      ISOLATED_ACCESS_PATH: /run/controller/access.json
+      ISOLATED_ARTIFACT_KEY_PATH: /run/controller/artifact.key
+      ISOLATED_REQUEST_CAP: ${ISOLATED_REQUEST_CAP:-80}
+    networks:
+      target_net: {}
+      worker_net:
+        aliases: [relay]
+    volumes:
+      - ${ISOLATED_CONTROLLER_DIR:?disposable controller directory required}:/run/controller:ro
+      - ${ISOLATED_OUTPUT_DIR:?disposable output directory required}:/exchange
+
+  worker:
+    <<: *harness
+    command: ["worker"]
+    user: "10001:10001"
+    depends_on:
+      controller:
+        condition: service_started
+    networks: [worker_net]
+
+networks:
+  target_net:
+    internal: true
+  worker_net:
+    internal: true
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+
+volumes:
+  db_data:

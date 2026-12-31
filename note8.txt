@@ -1,0 +1,9 @@
+things we will fix:
+
+Several promises conflict with your own high standards.
+- Zero hallucinations. Reproducing something twice does not establish that its interpretation or claimed impact is correct.
+- 100% coverage. Completing every known task cannot establish that every relevant task was discovered.
+- 100% unattended autonomy. Note 1 requires human approval for destructive operations, while note 2 explicitly removes approval mechanisms.
+- Automatic scope expansion. Discovering an asset does not establish authorization to interact with it.
+- Automatic severity escalation. Note 4 makes impact assumptions that conflict with your evidence discipline in note 6.
+- Abliteration as a competitive advantage. Reduced refusals establish nothing about reasoning accuracy, reliability or engineering quality.

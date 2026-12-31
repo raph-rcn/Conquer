@@ -1,0 +1,36 @@
+# Disposable pinned-image adapter proof. The controller and target run locally.
+# No service ports are published; only relay can reach the trusted host bridge.
+x-runtime: &runtime
+  image: ${ISOLATED_PINNED_IMAGE:?locally pushed digest reference required}
+  read_only: true
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=32m
+
+services:
+  relay:
+    <<: *runtime
+    entrypoint: ["python", "-m", "swarm_harness.isolated_rpc_gateway_lab"]
+    user: "10001:10001"
+    environment:
+      ISOLATED_HOST_RELAY_PORT: ${ISOLATED_HOST_RELAY_PORT:?trusted local proxy bridge required}
+      ISOLATED_HOST_RPC_PORT: ${ISOLATED_HOST_RPC_PORT:?trusted local RPC bridge required}
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    networks: [worker_net, host_net]
+
+  worker:
+    <<: *runtime
+    entrypoint: ["python", "-m", "swarm_harness.isolated_rpc_dispatcher"]
+    user: "10001:10001"
+    networks: [worker_net]
+
+networks:
+  worker_net:
+    internal: true
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  host_net:
+    driver: bridge

@@ -1,0 +1,13 @@
+how do I make sure the main orchestrator agent follows the overall phases and stages, and reads every line and not skip a few?
+
+how do we make sure sub-agents know how to efficiently nativate through a webapp if needed?
+
+how can I visually see, through a simple looking dashboard, how the entire orcehstraction is doing, live during the pentest? see where each sub-agent is working where, and have a sort of 'pipeline' similar to CI/CD pipeline visualization that shows in which stage the whole orchestraction is currently in, show when it jumps to the next stage live, etc?
+
+how do I ensure in case IP hits rate limiting, the setup will know how to rotate the wireguard VPN?
+
+When I look through Hacktricks or Payloadallthethings, I notice pentesting has a huge amount of different attack classes. how can I cover all of them? how can I cover all the checklist? for example, https://github.com/HackTricks-wiki/hacktricks/blob/master/src/pentesting-web/web-vulnerabilities-methodology.md. even then, how do I cover everything that is not in hacktricks yet?
+
+if a sub-agent encounters a server with a specific version, that might be vulnerable to a CVE, who is going to look up and find a working exploit PoC and adapt it to the target server, then deliver the exploit to try it?
+
+these questions are non exhaustive and have the mission to uncover potential weaknesses this orchestration project has in terms of coverage.

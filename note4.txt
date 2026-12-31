@@ -1,0 +1,50 @@
+
+Putting the master plan to the test with concrete cloud-native scenarios—an exposed AWS Cognito User Pool/Identity Pool and an open S3 bucket—immediately reveals an architectural blind spot in the current blueprint.
+While your Phase 1 mentions Cloud_enum and S3Scanner, Phase 3 and the CLI Sandbox MCP are currently designed almost entirely around HTTP/Web vulnerabilities (Caido, Playwright, SQLi, SSRF, XSS). If a Phase 1 JS AST worker (jsluice) extracts a us-east-1_XXXXXXXXX Cognito Pool ID or a public s3://target-prod-assets bucket, the current harness has no dedicated Cloud-Native Identity & Storage Playbook or AWS CLI tooling to exploit them properly without burning turns writing raw boto3 boilerplate from scratch.
+Here is how your harness currently handles these two scenarios, where it falls short, and how to upgrade it so it handles cloud-native web misconfigurations at a principal-pentester standard.
+
+
+
+Scenario A: Discovered AWS Cognito User Pool / Identity Pool
+
+1. How It Happens in Your Current Blueprint
+* Discovery (Phase 1 Stage 3): Jsluice / AST extraction on the target's React/Next.js bundle extracts UserPoolId: "eu-west-1_AbCdEf123", ClientId: "5x9y8z...", and optionally an IdentityPoolId: "eu-west-1:1111-2222...".
+* Current Gap: Your Phase 3 CLI Sandbox MCP only lists nuclei, sqlmap, jwt_tool, smuggler, and httpx. Without aws-cli or pacu / cognito-scanner pre-installed—and without a Cognito playbook—the worker has to guess AWS cognito-idp JSON-RPC headers (X-Amz-Target: AWSCognitoIdentityProviderService.SignUp) manually.
+
+2. How an Upgraded, Bulletproof Swarm Exploits It
+When Jsluice detects a Cognito Pool ID or Identity Pool ID, it writes a CLOUD_IDENTITY_SURFACE node to the SQLite Blackboard, triggering a specialized Cloud Identity Worker (Hermes 4.3) equipped with awscli and boto3 inside the CLI Sandbox MCP:
+1. Unauthenticated Self-Registration & Attribute Escalation:
+    * Calls aws cognito-idp sign-up using a disposable inbox from your Identity & Inbox MCP to test if self-signup is enabled even when hidden in the frontend UI.
+    * Inspects get-user schema and runs aws cognito-idp update-user-attributes to test if writable custom attributes (custom:role, custom:tenant_id, custom:is_admin) are unlocked to the user—allowing direct privilege escalation inside the JWT claims.
+2. Identity Pool (cognito-identity) Unauthenticated IAM Role Assumption:
+    * If an IdentityPoolId was also leaked in the JS bundle, calls get-id followed by get-credentials-for-identity (both unauthenticated and authenticated with the self-registered User Pool JWT) to exchange the Cognito identity for temporary AWS STS credentials (AccessKeyId, SecretAccessKey, SessionToken).
+3. Downstream Chaining Back to the Web App:
+    * If temporary IAM credentials are obtained, runs safe, read-only enumeration (aws sts get-caller-identity, listing accessible S3 buckets/DynamoDB tables/Lambda functions within scope).
+    * Simultaneously writes the newly minted User_C Cognito JWT back into Caido MCP so Phase 2/3 workers can test whether the backend API trusts self-registered Cognito tokens ([VERIFIED_FINDING]).
+
+
+
+Scenario B: Discovered Open S3 Bucket
+
+1. How It Happens in Your Current Blueprint
+* Discovery (Phase 1 Stage 1 & 3): Cloud_enum / S3Scanner or JS bundle extraction identifies https://amazonaws.com returning 200 OK XML (ListBucketResult).
+* Current Gap: In your current Phase 3, an agent might just report "Open S3 bucket allows directory listing" (a low/medium finding) and move on—missing the critical stored XSS, supply-chain takeover, or sensitive credential chaining hidden inside it. Also, mitmproxy's strict domain allowlist (target.com) would accidentally block *.s3.amazonaws.com unless dynamically allowlisted!
+
+2. How an Upgraded, Bulletproof Swarm Exploits It
+When an open bucket is detected, the Blackboard dynamically whitelists that specific bucket hostname in mitmproxy (never all of amazonaws.com) and dispatches a Cloud Storage Worker (Hermes 4.3 + TruffleHog):
+1. Automated Listing, ACL & Policy Audit (aws s3api):
+    * Runs aws s3api list-objects-v2 --no-sign-request (with pagination caps so a 10M-object bucket doesn't stall the worker), get-bucket-acl, get-bucket-policy, and get-bucket-cors (checking for overly permissive AllowedOrigins: * with AllowCredentials: true).
+2. High-Value Artifact & Secret Triage (TruffleHog / Jsluice):
+    * Downloads only high-signal extensions (.env, .json, .yaml, .sql, .bak, .pem, .tfstate, .js, .pdf) into the sandbox and runs TruffleHog + regex secret scanners.
+    * Any discovered API keys, database strings, or internal endpoints are fed straight back into the SQLite Blackboard to unlock new authenticated attack paths.
+3. Safe Write/Overwrite Verification (Zero-Impact Proof):
+    * Tests PutObject permission by uploading a benign, zero-impact canary text file (security-audit-canary-<uuid>.txt)—never overwriting existing production .js bundles—and immediately deleting it (DeleteObject) while recording the HTTP 200 OK proof and logging it in the Test-State Hygiene & Cleanup Manifest.
+    * If the bucket serves frontend JavaScript assets (https://target.com backed by S3) and allows unauthenticated PutObject, the Chain Architect escalates the severity from Medium to Critical (Full Application Account Takeover via Stored Script Injection).
+
+
+
+3 Surgical Upgrades Needed to Make Your Blueprint Bulletproof
+To cover these cloud-native web blind spots natively in your Master Specification:
+1. Upgrade Phase 3 CLI Sandbox MCP: Add awscli (--no-sign-request & STS credential support), boto3, and trufflehog alongside nuclei, sqlmap, and jwt_tool.
+2. Add Dynamic Verified-Asset Allowlisting in mitmproxy: Allow Phase 1 Cloud_enum / Jsluice to dynamically register verified target-owned cloud endpoints (specific S3 buckets, Cognito endpoints, CloudFront distributions) into mitmproxy's runtime allowlist so the egress shield never blocks valid cloud storage/auth targets while still blocking arbitrary external hosts.
+3. Add Module 6 to Phase 3 Stage 2 (Cloud-Native Web Misconfigurations): Explicitly include Cognito User/Identity Pool Misconfiguration & Attribute Escalation and Cloud Storage (S3/GCS/Azure Blob) Enumeration, CORS & Safe Write Verification as first-class verification playbooks.

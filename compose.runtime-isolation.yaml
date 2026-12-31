@@ -1,0 +1,77 @@
+# Disposable proof of a real mission handler and real Chromium behind a relay.
+# No target, database, or relay ports are published to the host.
+x-runtime: &runtime
+  image: swarm-pentest-runtime-isolation:local
+  build:
+    context: .
+    dockerfile: Dockerfile.runtime-isolation
+  read_only: true
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs:
+    - /tmp:rw,nosuid,size=256m
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: swarm_runtime_isolation
+      POSTGRES_USER: swarm_runtime_isolation
+      POSTGRES_PASSWORD: local_disposable_fixture_only
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U swarm_runtime_isolation -d swarm_runtime_isolation"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+    networks: [target_net]
+    volumes:
+      - db_data:/var/lib/postgresql/data
+
+  target:
+    <<: *runtime
+    command: ["target"]
+    networks: [target_net]
+    volumes:
+      - ${RUNTIME_SECRET_DIR:?disposable fixture secret directory required}:/run/fixture-secrets:ro
+
+  relay:
+    <<: *runtime
+    command: ["relay"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      target:
+        condition: service_started
+    environment:
+      RUNTIME_DATABASE_URL: postgresql://swarm_runtime_isolation:local_disposable_fixture_only@postgres:5432/swarm_runtime_isolation
+    networks: [target_net, worker_net]
+    volumes:
+      - ${RUNTIME_SECRET_DIR:?disposable fixture secret directory required}:/run/fixture-secrets:ro
+      - ${RUNTIME_EXCHANGE_DIR:?disposable result directory required}:/exchange
+
+  worker:
+    <<: *runtime
+    command: ["worker"]
+    depends_on:
+      relay:
+        condition: service_started
+    environment:
+      RUNTIME_HOST_PROBE_PORT: ${RUNTIME_HOST_PROBE_PORT:-0}
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    networks: [worker_net]
+    volumes:
+      - ${RUNTIME_SECRET_DIR:?disposable fixture secret directory required}:/run/fixture-secrets:ro
+      - ${RUNTIME_EXCHANGE_DIR:?disposable result directory required}:/exchange
+
+networks:
+  target_net:
+    internal: true
+  worker_net:
+    internal: true
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+
+volumes:
+  db_data:

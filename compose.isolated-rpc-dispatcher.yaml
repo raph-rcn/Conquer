@@ -1,0 +1,73 @@
+# Disposable one-shot RPC dispatcher test. Local tags are not production pins.
+x-harness: &harness
+  image: swarm-pentest-isolated-rpc-dispatcher:local
+  build: .
+  read_only: true
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=32m
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: isolated_rpc_dispatcher
+      POSTGRES_USER: isolated_rpc_dispatcher
+      POSTGRES_PASSWORD: local_disposable_fixture_only
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U isolated_rpc_dispatcher -d isolated_rpc_dispatcher"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+    networks: [target_net]
+    volumes:
+      - db_data:/var/lib/postgresql/data
+
+  target:
+    <<: *harness
+    entrypoint: ["python", "-m", "swarm_harness.isolated_heldout_runtime"]
+    command: ["target"]
+    user: "0:0"
+    environment:
+      ISOLATED_CASE_PATH: /run/target/case.json
+    networks: [target_net]
+    volumes:
+      - ${ISOLATED_TARGET_DIR:?disposable target directory required}:/run/target:ro
+
+  relay:
+    <<: *harness
+    entrypoint: ["python", "-m", "swarm_harness.isolated_rpc_dispatcher_lab"]
+    user: "0:0"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      target:
+        condition: service_started
+    environment:
+      ISOLATED_DATABASE_URL: postgresql://isolated_rpc_dispatcher:local_disposable_fixture_only@postgres:5432/isolated_rpc_dispatcher
+      ISOLATED_ACCESS_PATH: /run/controller/access.json
+      ISOLATED_ARTIFACT_KEY_PATH: /run/controller/artifact.key
+      ISOLATED_FULL_ROUTE: ${ISOLATED_FULL_ROUTE:-0}
+    networks: [target_net, worker_net]
+    volumes:
+      - ${ISOLATED_CONTROLLER_DIR:?disposable controller directory required}:/run/controller:ro
+      - ${ISOLATED_OUTPUT_DIR:?disposable output directory required}:/exchange
+
+  worker:
+    <<: *harness
+    user: "10001:10001"
+    entrypoint: ["python", "-m", "swarm_harness.isolated_rpc_dispatcher"]
+    networks: [worker_net]
+
+networks:
+  target_net:
+    internal: true
+  worker_net:
+    internal: true
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+
+volumes:
+  db_data:

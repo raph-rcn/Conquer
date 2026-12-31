@@ -1,0 +1,17 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+COPY pyproject.toml /app/
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends chromium ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
+COPY src /app/src
+COPY migrations /app/migrations
+RUN python -m pip install --no-cache-dir .
+
+# Only code and dependencies are copied. The test injects disposable fixture
+# credentials and an artifact key as read-only runtime mounts.
+ENTRYPOINT ["python", "-m", "swarm_harness.runtime_isolation"]

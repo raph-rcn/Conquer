@@ -22,7 +22,9 @@ from uuid import NAMESPACE_URL, uuid5
 
 from .artifacts import ArtifactStore
 from .auth_discovery import (
-    AuthPlan, DiscoveryBlocked, _capture_auth, _rate_limit_detail, _safe_link,
+    AuthPlan, DiscoveryBlocked, _authentication_failure_detail, _capture_auth,
+    _discovery_failure_category,
+    _rate_limit_detail, _safe_link,
 )
 from .brokered_http import BrokeredAuthenticationError, BrokeredHttpAdapter, ExecutorFactory
 from .contracts import EngagementPolicy, MissionTicket, TicketStatus
@@ -156,12 +158,15 @@ class AuthenticatedResourceCaptureWorker:
                 raise DiscoveryBlocked("target and login origins disagree")
             if ("GET", mission.target_url) not in mission.request_allowlist:
                 raise DiscoveryBlocked("exact target GET is absent from ticket")
-            password = self.plan.password_for_persona(mission.persona)
+            try:
+                password = self.plan.password_for_persona(mission.persona)
+            except Exception as exc:
+                raise DiscoveryBlocked("credential callback unavailable") from exc
             if not isinstance(password, str) or not password:
                 raise DiscoveryBlocked("credential is unavailable")
         except (ValueError, PolicyBlocked) as exc:
             return WorkerResult(mission.ticket_id, WorkerVerdict.BLOCKED,
-                                detail=f"Authenticated capture blocked: {exc}")
+                                detail=f"Authenticated capture blocked ({_discovery_failure_category(exc)})")
 
         counter = 0
         def reserve(_ticket: MissionTicket, method: str, url: str, action: str) -> None:
@@ -264,10 +269,11 @@ class AuthenticatedResourceCaptureWorker:
             verdict = WorkerVerdict.INCOMPLETE if exc.transport_uncertain else WorkerVerdict.BLOCKED
             return WorkerResult(mission.ticket_id, verdict, tuple(dict.fromkeys(evidence)),
                                 detail=(_rate_limit_detail(rate_limited)
-                                        if rate_limited is not None else str(exc)))
+                                        if rate_limited is not None else _authentication_failure_detail(exc)))
         except (DiscoveryBlocked, PolicyBlocked, SessionError) as exc:
             return WorkerResult(mission.ticket_id, WorkerVerdict.BLOCKED,
-                                tuple(dict.fromkeys(evidence)), detail=str(exc))
+                                tuple(dict.fromkeys(evidence)),
+                                detail=f"Authenticated capture blocked ({_discovery_failure_category(exc)})")
         finally:
             if login is not None:
                 try:

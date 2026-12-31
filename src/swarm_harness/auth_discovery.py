@@ -23,7 +23,7 @@ from .brokered_http import (
     ExecutorFactory,
 )
 from .contracts import EngagementPolicy, MissionTicket, TicketStatus
-from .coordination import Lease, WorkerResult, WorkerVerdict
+from .coordination import Lease, WorkerResult, WorkerVerdict, safe_failure_category
 from .form_login import FormLoginRecipe
 from .http_executor import CapturedExchange
 from .mapping import WorkflowMapper
@@ -36,6 +36,10 @@ from .workflow_capture import WorkflowRecorder
 
 class DiscoveryBlocked(ValueError):
     """An exact identity, link, evidence, session, or policy requirement failed."""
+
+
+def _discovery_failure_category(exc: BaseException) -> str:
+    return "DiscoveryBlocked" if isinstance(exc, DiscoveryBlocked) else safe_failure_category(exc)
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,6 +212,14 @@ def _rate_limit_detail(exchange: CapturedExchange) -> str:
     return f"Rate limited: HTTP 429; Retry-After {bounded}; no automatic retry"
 
 
+def _authentication_failure_detail(exc: BrokeredAuthenticationError) -> str:
+    """Describe a failed login without persisting broker or transport text."""
+
+    if exc.transport_uncertain:
+        return f"Authentication transport uncertain ({safe_failure_category(exc.__cause__ or exc)})"
+    return "Authentication blocked (BrokeredAuthenticationError)"
+
+
 def _scan_links(payload: dict | list, *, max_links: int) -> _LinkScan:
     """Scan a bounded response window before policy filters choose children.
 
@@ -331,12 +343,15 @@ class AuthenticatedLinkDiscoveryWorker:
                 raise DiscoveryBlocked("discovery depth cap exceeded")
             if canonical_origin(mission.target_url) != canonical_origin(self.plan.identity_url):
                 raise DiscoveryBlocked("target and login origins disagree")
-            password = self.plan.password_for_persona(mission.persona)
+            try:
+                password = self.plan.password_for_persona(mission.persona)
+            except Exception as exc:
+                raise DiscoveryBlocked("credential callback unavailable") from exc
             if not isinstance(password, str) or not password:
                 raise DiscoveryBlocked("credential is unavailable")
         except (ValueError, PolicyBlocked) as exc:
             return WorkerResult(mission.ticket_id, WorkerVerdict.BLOCKED,
-                                detail=f"Discovery admission blocked: {exc}")
+                                detail=f"Discovery admission blocked ({_discovery_failure_category(exc)})")
 
         counter = [0]
         def reserve(ticket: MissionTicket, method: str, url: str, action: str) -> None:
@@ -484,14 +499,15 @@ class AuthenticatedLinkDiscoveryWorker:
             return WorkerResult(mission.ticket_id, verdict,
                                 tuple(evidence), detail=(
                                     _rate_limit_detail(rate_limited)
-                                    if rate_limited is not None else str(exc)
+                                    if rate_limited is not None else _authentication_failure_detail(exc)
                                 ))
         except (DiscoveryBlocked, PolicyBlocked) as exc:
             return WorkerResult(mission.ticket_id, WorkerVerdict.BLOCKED,
-                                tuple(evidence), detail=str(exc))
+                                tuple(evidence), detail=f"Discovery blocked ({_discovery_failure_category(exc)})")
         except SessionError as exc:
             return WorkerResult(mission.ticket_id, WorkerVerdict.BLOCKED,
-                                tuple(evidence), detail=f"Authenticated session unavailable: {exc}")
+                                tuple(evidence),
+                                detail=f"Authenticated session unavailable ({safe_failure_category(exc)})")
         finally:
             if login is not None:
                 try:

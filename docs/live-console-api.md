@@ -24,7 +24,13 @@ Endpoints:
 - `GET /api/v1/engagements/{id}/events?after=N&limit=100`: ordered durable
   event metadata for reconnect/backfill. `next_seq` is the last returned event
   ID, or `after` when empty. Event IDs are global to the schema; gaps can belong
-  to other engagements and do not by themselves mean missed events.
+  to other engagements and do not by themselves mean missed events. HTML route
+  `CONTROLLER_DECISION` events include a fixed state/reason code, hashed
+  opportunity and source artifact IDs, the exact accepted source-result event
+  ID, and immutable policy identity. A selected decision is distinct from an
+  admitted ticket; inspect the later `TICKET_EVIDENCE_DERIVED` event for
+  admission. `CONTROLLER_DECISION_LIMIT` explicitly marks journal saturation;
+  later individual decisions may be omitted without stopping the assessment.
 
 The projection does not serialize raw event payloads, hypotheses, protected
 effect text, credentials, query strings, request/response bodies, or artifact

@@ -24,6 +24,7 @@ from swarm_harness.isolated_coordination import (
     _result_from_wire, make_isolated_coordinator, run_isolated_coordinator,
 )
 from swarm_harness.isolated_rpc_controller import LeaseRpcAuthority
+from swarm_harness.isolated_read_verifier import VERIFIER_ROLES
 from swarm_harness.storage import PostgresStore, StoredTicket
 
 
@@ -395,16 +396,154 @@ def test_container_result_is_bound_to_exact_lease() -> None:
     payload = {
         "ticket_id": lease.ticket.id, "lease_id": lease.lease_id,
         "verdict": "OBSERVED", "evidence_ids": ["a" * 64],
-        "cost_usd": "0", "detail": "Observed exact admitted route",
+        "cost_usd": "0", "detail": "https://user:secret@target.invalid/private?token=secret",
         "new_tickets": [], "help_requests": [], "candidate": None,
     }
     raw = ("SWARM_WORKER_RESULT_V1 " + json.dumps(payload)).encode()
     result = _result_from_wire(raw, lease)
     assert result.verdict is WorkerVerdict.OBSERVED
     assert result.evidence_ids == ("a" * 64,)
+    assert result.detail == "Isolated worker observed admitted action; inspect evidence"
+    assert "secret" not in result.detail
+    planned = _result_from_wire(("SWARM_WORKER_RESULT_V1 " + json.dumps({
+        **payload, "verdict": "PLANNED",
+    })).encode(), lease)
+    assert planned.verdict is WorkerVerdict.PLANNED
+    assert planned.detail == "Isolated worker proposed bounded work; controller admission required"
     for changed in ({**payload, "lease_id": "wrong"}, {**payload, "evidence_ids": ["bad"]},
                     {**payload, "verdict": "VERIFIED"}):
         with pytest.raises(IsolationUnavailable):
             _result_from_wire(("SWARM_WORKER_RESULT_V1 " + json.dumps(changed)).encode(), lease)
     with pytest.raises(IsolationUnavailable, match="unique"):
         _result_from_wire(raw + b"\n" + raw, lease)
+
+
+def test_verifier_wire_retains_only_typed_digest_roles_for_finalization() -> None:
+    lease = _lease()
+    refs = {role: f"{index:064x}" for index, role in enumerate(VERIFIER_ROLES, 1)}
+    payload = {
+        "ticket_id": lease.ticket.id, "lease_id": lease.lease_id,
+        "verdict": "OBSERVED", "evidence_ids": list(refs.values()),
+        "cost_usd": "0", "detail": json.dumps({"verifier_refs": refs}),
+        "new_tickets": [], "help_requests": [], "candidate": None,
+    }
+
+    def parse(row: dict) -> WorkerResult:
+        return _result_from_wire(
+            ("SWARM_WORKER_RESULT_V1 " + json.dumps(row)).encode(),
+            lease, mode="observed_read_verifier",
+        )
+
+    result = parse(payload)
+    assert result.verdict is WorkerVerdict.OBSERVED
+    assert json.loads(result.detail) == {"verifier_refs": refs}
+    assert result.evidence_ids == tuple(refs.values())
+    assert "secret" not in result.detail
+    failed_auth = parse({
+        **payload, "verdict": "BLOCKED", "evidence_ids": [refs["owner_login"]],
+        "detail": json.dumps({"verifier_refs": {"failed_auth_0": refs["owner_login"]}}),
+    })
+    assert json.loads(failed_auth.detail) == {
+        "verifier_refs": {"failed_auth_0": refs["owner_login"]},
+    }
+
+    for detail in (
+        {"verifier_refs": refs, "rationale": "private secret"},
+        {"verifier_refs": {**refs, "other": "a" * 64}},
+        {"verifier_refs": {**refs, "candidate": "private secret"}},
+        {"verifier_refs": {**refs, "candidate": refs["owner_login"]}},
+        {"verifier_refs": {"failed_auth_8": refs["owner_login"]}},
+    ):
+        with pytest.raises(IsolationUnavailable, match="typed lease validation"):
+            parse({**payload, "detail": json.dumps(detail)})
+    with pytest.raises(IsolationUnavailable, match="typed lease validation"):
+        parse({**payload, "detail": '{"verifier_refs":{},"verifier_refs":{}}'})
+    with pytest.raises(IsolationUnavailable, match="typed lease validation"):
+        parse({**payload, "evidence_ids": payload["evidence_ids"][:-1]})
+
+
+def test_typed_verifier_result_reaches_existing_finalization_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from swarm_harness.authz_assessment import ProtectedAccessExpectation
+    from swarm_harness.contracts import CandidateStatus
+    from swarm_harness.authz_verifier import ObservedReadVerifier
+    from swarm_harness.isolated_verifier_controller import IsolatedObservedReadVerifier
+    import swarm_harness.isolated_verifier_controller as verifier_controller
+
+    lease = _lease()
+    digest = "a" * 64
+    wire = {
+        "ticket_id": lease.ticket.id, "lease_id": lease.lease_id,
+        "verdict": "BLOCKED", "evidence_ids": [digest], "cost_usd": "0",
+        "detail": json.dumps({"verifier_refs": {"failed_auth_0": digest}}),
+        "new_tickets": [], "help_requests": [], "candidate": None,
+    }
+    result = _result_from_wire(
+        ("SWARM_WORKER_RESULT_V1 " + json.dumps(wire)).encode(),
+        lease, mode="observed_read_verifier",
+    )
+    descriptor = SimpleNamespace(
+        candidate_href_relation="export_href", protected_kind="private_export",
+        owner_persona="owner", owner_tenant="tenant-one",
+        attacker_persona="peer", attacker_tenant="tenant-two",
+        owner_login_ref="b" * 64, owner_identity_ref="c" * 64,
+        attacker_login_ref="d" * 64, attacker_identity_ref="e" * 64,
+    )
+    urls = SimpleNamespace(
+        owner_export_url="https://local.invalid/owner/export",
+        peer_export_url="https://local.invalid/peer/export",
+        wrong_object_url="https://local.invalid/wrong/export",
+        owner_object_url="https://local.invalid/owner",
+    )
+    monkeypatch.setattr(verifier_controller, "read_control_plan", lambda *_args: urls)
+    monkeypatch.setattr(ObservedReadVerifier, "_source_sessions",
+                        lambda *_args: ("owner-source", "peer-source", ("f" * 64, "1" * 64)))
+
+    class Store:
+        def __init__(self) -> None:
+            self.recorded: list[dict] = []
+
+        def record_verification(self, *args, **kwargs):
+            self.recorded.append({"args": args, "kwargs": kwargs})
+            return "blocked-run"
+
+    store = Store()
+    contract = ProtectedAccessExpectation("synthetic owner-only contract")
+    adjudicator = IsolatedObservedReadVerifier(
+        object(), SimpleNamespace(mode="bearer_json", login_url="https://local.invalid/login",
+                                  identity_url="https://local.invalid/identity"),
+        {"hunter-ticket": descriptor}, store, object(), lambda _digest: "unused",
+        contract, None,
+    )
+    adjudicator.finalize_capture(
+        lease, SimpleNamespace(candidate_id="candidate-one", hunter_ticket_id="hunter-ticket"),
+        result,
+    )
+    assert store.recorded[0]["args"][2] is CandidateStatus.BLOCKED
+    assert store.recorded[0]["kwargs"]["baseline_artifacts"] == ()
+
+
+def test_container_launch_failure_does_not_expose_os_error_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lease = _lease()
+    store = PostgresStore("postgresql://unused", "eng")
+    boundary = _boundary(tmp_path)
+    adapter = DockerComposeLeaseWorker(
+        store, boundary, {lease.ticket.id: "authenticated_discovery"},
+    )
+    monkeypatch.setattr(PostgresStore, "current_lease_id", lambda *_args: lease.lease_id)
+    monkeypatch.setattr(
+        DockerComposeBoundary, "verified_snapshot",
+        lambda _self: ("pinned", json.dumps(_config()).encode()),
+    )
+    secret = "https://user:password@target.invalid/?token=hidden"
+
+    async def fail_spawn(*_args, **_kwargs):
+        raise OSError(secret)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fail_spawn)
+    with pytest.raises(IsolationUnavailable, match="Container launch or I/O unavailable") as error:
+        asyncio.run(adapter.execute(lease))
+    assert secret not in str(error.value)

@@ -393,6 +393,36 @@ class CoordinationTests(unittest.TestCase):
         ])
         self.assertEqual(callback_attempts, [2])
 
+    def test_worker_exception_text_never_enters_durable_failure_reason(self) -> None:
+        store = FakeStore(Ticket("read", max_attempts=1, replay_safe=False))
+        secret = "Authorization Bearer private-synthetic-token"
+
+        class Worker:
+            async def execute(self, _lease: Lease) -> WorkerResult:
+                raise OSError(f"upstream error included {secret}")
+
+        summary = asyncio.run(DynamicCoordinator(
+            store, Worker(), "controller", 1, Decimal("5"),
+        ).run_until_idle())
+        self.assertEqual(summary.incomplete, 1)
+        self.assertEqual(store.failure_log[0][2], "OSError")
+        self.assertNotIn(secret, repr(store.failure_log))
+
+    def test_worker_exception_type_name_is_not_a_durable_failure_reason(self) -> None:
+        store = FakeStore(Ticket("read", max_attempts=1, replay_safe=False))
+        private_name = "Bearer_private_synthetic_token"
+        private_exception = type(private_name, (RuntimeError,), {})
+
+        class Worker:
+            async def execute(self, _lease: Lease) -> WorkerResult:
+                raise private_exception("another private synthetic token")
+
+        asyncio.run(DynamicCoordinator(
+            store, Worker(), "controller", 1, Decimal("5"),
+        ).run_until_idle())
+        self.assertEqual(store.failure_log[0][2], "WorkerException")
+        self.assertNotIn(private_name, repr(store.failure_log))
+
     def test_budget_and_policy_stop_leave_honest_unfinished_state(self) -> None:
         store = FakeStore(Ticket("a"), Ticket("b"))
         worker = RecordingWorker()

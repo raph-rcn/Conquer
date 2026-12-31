@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 from .auth_discovery import AuthPlan, DiscoveryBlocked
 from .contracts import EngagementPolicy, TicketStatus
+from .controller_decision_journal import ControllerDecisionJournal, RouteDecisionAttempt
 from .coordination import FailureDisposition, Lease, WorkerResult, WorkerVerdict
 from .decision_engine import (
     DecisionBatch, DecisionLimits, DecisionState, EvidenceOpportunity,
@@ -27,7 +28,7 @@ from .html_discovery import (
     derived_read_ticket, route_candidates_from_capture,
 )
 from .policy import PolicyEnforcer
-from .storage import StoredTicket
+from .storage import PostgresStore, StoredTicket
 
 
 class AutonomousHtmlStore(HtmlDiscoveryStore, Protocol):
@@ -108,7 +109,32 @@ class AutonomousHtmlRouteController:
         self.last_decisions: DecisionBatch | None = None
         self.issues: list[str] = []
         self._lock = asyncio.Lock()
+        if type(store) is not PostgresStore:
+            raise ValueError("HTML route decisions require a durable PostgreSQL journal")
+        self.journal = ControllerDecisionJournal(store, policy)
         self.recover_from_store()
+
+    @staticmethod
+    def _opportunity_id(candidate: RouteCandidate) -> str:
+        return hashlib.sha256(
+            f"route-validation-v1:{candidate.persona}:{candidate.exact_url}:"
+            f"{candidate.source_ticket_id}:{candidate.source_artifact_id}".encode()
+        ).hexdigest()
+
+    @classmethod
+    def _attempt(
+        cls, candidate: RouteCandidate, state: str, reason_code: str,
+    ) -> RouteDecisionAttempt:
+        return RouteDecisionAttempt(
+            candidate.source_ticket_id, candidate.source_artifact_id,
+            cls._opportunity_id(candidate), state, reason_code,
+        )
+
+    async def reconcile(self) -> None:
+        """Replay a missed post-commit decision before leasing more work."""
+
+        async with self._lock:
+            await self._decide()
 
     def recover_from_store(self) -> None:
         """Rehydrate exact route tickets, never trusting an in-memory mode map."""
@@ -187,6 +213,11 @@ class AutonomousHtmlRouteController:
             return
         if len(self.registered) >= self.limits.max_total_tickets:
             return
+        attempts: list[RouteDecisionAttempt] = []
+
+        async def record_attempts() -> None:
+            await asyncio.to_thread(self.journal.record_many, tuple(attempts))
+
         candidates: dict[tuple[str, str], tuple[RouteCandidate, int]] = {}
         for ticket_id, (_ticket, depth) in sorted(
             self.registered.items(), key=lambda item: (item[1][1], item[0]),
@@ -209,6 +240,11 @@ class AutonomousHtmlRouteController:
                 issue = f"{ticket_id}: accepted target capture is missing or ambiguous"
                 if issue not in self.issues:
                     self.issues.append(issue)
+                attempts.append(RouteDecisionAttempt(
+                    ticket_id, None,
+                    hashlib.sha256(f"missing-capture:{ticket_id}".encode()).hexdigest(),
+                    "SOURCE_INCOMPLETE", "missing_capture",
+                ))
                 continue
             try:
                 projected = await asyncio.to_thread(
@@ -219,13 +255,22 @@ class AutonomousHtmlRouteController:
                 issue = f"{ticket_id}: {exc}"
                 if issue not in self.issues:
                     self.issues.append(issue)
+                attempts.append(RouteDecisionAttempt(
+                    ticket_id, refs[0],
+                    hashlib.sha256(f"source-blocked:{ticket_id}:{refs[0]}".encode()).hexdigest(),
+                    "SOURCE_BLOCKED", "source_validation",
+                ))
                 continue
             for candidate in projected:
                 key = (candidate.persona, candidate.exact_url)
-                if (key not in self.targets and key not in candidates
-                        and self._path_admitted(candidate.exact_url)):
-                    candidates[key] = (candidate, depth + 1)
+                if key in self.targets or key in candidates:
+                    continue
+                if not self._path_admitted(candidate.exact_url):
+                    attempts.append(self._attempt(candidate, "OUT_OF_SCOPE", "followup_prefix"))
+                    continue
+                candidates[key] = (candidate, depth + 1)
         if not candidates:
+            await record_attempts()
             return
 
         unfinished = set(await self.store.list_unfinished())
@@ -233,6 +278,9 @@ class AutonomousHtmlRouteController:
             issue = "another worker mode has unfinished tickets; route fan-out paused"
             if issue not in self.issues:
                 self.issues.append(issue)
+            attempts.extend(self._attempt(candidate, "WAITING_PEER", "peer_work")
+                            for candidate, _depth in candidates.values())
+            await record_attempts()
             return
         outstanding = 0
         if unfinished:
@@ -255,17 +303,17 @@ class AutonomousHtmlRouteController:
             locks = (f"account:{candidate.persona}",)
             if await asyncio.to_thread(self.store.resource_locks_available, locks):
                 available.append((candidate, depth))
+            else:
+                attempts.append(self._attempt(candidate, "WAITING_LOCK", "resource_lock"))
         if not available:
+            await record_attempts()
             return  # A later committed sibling result rechecks quarantined locks.
 
         request_cost = 8 if self.plan.form_recipe and self.plan.form_recipe.preflight_url else 6
         by_opportunity: dict[str, tuple[RouteCandidate, int]] = {}
         opportunities: list[EvidenceOpportunity] = []
         for candidate, depth in available:
-            identifier = hashlib.sha256(
-                f"route-validation-v1:{candidate.persona}:{candidate.exact_url}:"
-                f"{candidate.source_ticket_id}:{candidate.source_artifact_id}".encode(),
-            ).hexdigest()
+            identifier = self._opportunity_id(candidate)
             by_opportunity[identifier] = (candidate, depth)
             is_script = candidate.tier is RouteTier.HTML_ADVERTISED and candidate.exact_url.endswith(".js")
             opportunities.append(EvidenceOpportunity(
@@ -288,6 +336,23 @@ class AutonomousHtmlRouteController:
             limits=DecisionLimits(max_new_tickets=slots, request_capacity=capacity),
         ).decide(opportunities)
         self.last_decisions = decision
+        reason_codes = {
+            DecisionState.SELECTED: "in_scope",
+            DecisionState.INFERRED_ONLY: "inferred_only",
+            DecisionState.NO_PROTECTED_EFFECT: "no_protected_effect",
+            DecisionState.UNSUPPORTED: "handler_unsupported",
+            DecisionState.OUT_OF_SCOPE: "policy_scope",
+            DecisionState.ALREADY_ATTEMPTED: "already_attempted",
+            DecisionState.BUDGET: "request_budget",
+            DecisionState.FANOUT: "fanout_cap",
+        }
+        attempts.extend(RouteDecisionAttempt(
+            selected.opportunity.prerequisite_ids[0],
+            selected.opportunity.source_artifact_ids[0],
+            selected.opportunity.opportunity_id, selected.state.value,
+            reason_codes[selected.state],
+        ) for selected in decision.decisions)
+        await record_attempts()
         for selected in decision.decisions:
             if selected.state is not DecisionState.SELECTED:
                 continue

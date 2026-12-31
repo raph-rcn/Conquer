@@ -34,6 +34,7 @@ from swarm_harness.live_engagement import (
 from swarm_harness.program_brief import (
     BriefGateDenied, TRUSTED_SKINCLUB_PROFILE_SHA256,
 )
+from swarm_harness.relay_digest_journal import RelayDigestJournal
 from swarm_harness.storage import PostgresStore, migrate
 from swarm_harness.secure_artifacts import SecureArtifactStore
 
@@ -416,7 +417,8 @@ def test_cli_run_wires_reviewed_local_runtime_without_target_io(
         return True, "v1", "synthetic-policy-hash"
 
     @contextmanager
-    def provision(config, store, artifacts, plan, *, review, compose_file, project, pinned_image):
+    def provision(config, store, artifacts, plan, *, review, compose_file, project,
+                  pinned_image, relay_journal_key):
         steps.append("provision")
         assert review.config_sha256 == config.config_sha256
         assert store.artifact_reader is not None
@@ -424,6 +426,7 @@ def test_cli_run_wires_reviewed_local_runtime_without_target_io(
         assert plan.password_for_persona("owner") == "private-synthetic-owner"
         assert compose_file.is_file() and project == "syntheticpilot"
         assert pinned_image.endswith("a" * 64)
+        assert relay_journal_key == cli.derive_relay_journal_key(key_path.read_bytes())
         yield SimpleNamespace(worker=worker)
 
     async def run(config, store, plan, selected_worker, *, owner, review):
@@ -621,6 +624,7 @@ def test_prepared_run_admits_stable_seeds_only_after_isolation_preflight(
     migrate(dsn, schema)
     store = PostgresStore(dsn, config.policy.engagement_id, schema)
     artifacts = SecureArtifactStore(tmp_path / "artifacts", key=os.urandom(32))
+    journal = RelayDigestJournal(artifacts.root / "relay-digest.sqlite3", key=os.urandom(32))
     expected_ids = tuple(ticket.id for ticket in config.seed_tickets(plan))
     boundary = DockerComposeBoundary(
         Path(__file__).resolve().parents[1] / "compose.isolated-rpc-adapter-lab.yaml",
@@ -643,8 +647,11 @@ def test_prepared_run_admits_stable_seeds_only_after_isolation_preflight(
                          requests_per_second=2.0, burst=4),
             strict_grants=True, ticket_admission=lambda _ticket: True,
             grant_active=lambda _ticket_id: True,
+            journal=journal,
         ) as proxy:
-            authority = LeaseRpcAuthority(store, config.policy, proxy, artifacts)
+            authority = LeaseRpcAuthority(
+                store, config.policy, proxy, artifacts, relay_journal=journal,
+            )
             worker = DockerComposeRpcLeaseWorker(
                 store, boundary, authority, plan, RpcTicketModes(expected_ids),
             )

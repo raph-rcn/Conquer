@@ -12,7 +12,7 @@ from typing import Callable
 from .artifacts import ArtifactStore
 from .brokered_http import BrokeredAuthenticationError, BrokeredHttpAdapter, ExecutorFactory
 from .contracts import EngagementPolicy, MissionTicket
-from .coordination import Lease, SchedulableTicket, WorkerResult, WorkerVerdict
+from .coordination import Lease, SchedulableTicket, WorkerResult, WorkerVerdict, safe_failure_category
 from .mapping import CapturedExchange as MappedExchange, PrerequisiteClaim, WorkflowMapper
 from .persona_sessions import PersonaSessionBroker
 from .policy import PolicyBlocked, PolicyEnforcer
@@ -199,9 +199,15 @@ class LocalWorkflowWorker:
                 digest = self.artifacts.put(raw)
                 artifact_callback(digest, len(raw))
                 evidence.append(digest)
-            return WorkerResult(self.mission.ticket_id, WorkerVerdict.INCOMPLETE, tuple(evidence), detail=str(exc))
+            return WorkerResult(
+                self.mission.ticket_id, WorkerVerdict.INCOMPLETE, tuple(evidence),
+                detail="Workflow authentication incomplete (BrokeredAuthenticationError)",
+            )
         except (PolicyBlocked, OSError, TimeoutError, ValueError, json.JSONDecodeError) as exc:
-            return WorkerResult(self.mission.ticket_id, WorkerVerdict.BLOCKED, tuple(evidence), detail=f"{type(exc).__name__}: {exc}")
+            return WorkerResult(
+                self.mission.ticket_id, WorkerVerdict.BLOCKED, tuple(evidence),
+                detail=f"Workflow blocked ({safe_failure_category(exc)})",
+            )
         finally:
             if authenticated is not None:
                 client.close_session(authenticated.key)

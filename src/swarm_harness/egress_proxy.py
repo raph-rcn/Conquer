@@ -30,6 +30,7 @@ from urllib.parse import unquote, urljoin, urlsplit
 
 from .contracts import EngagementPolicy, MissionTicket
 from .policy import PolicyBlocked, PolicyEnforcer, canonical_origin
+from .relay_digest_journal import RECEIPT_HEADER, RelayDigestJournal
 
 
 _HOP_HEADERS = {
@@ -41,6 +42,7 @@ _GRANT_HEADER_LOWER = GRANT_HEADER.lower()
 _GRANT_FORMAT = re.compile(r"[A-Za-z0-9_-]{43}\Z")
 PINNED_IP_HEADER = "X-Swarm-Egress-Pinned-IP"
 _PINNED_IP_HEADER_LOWER = PINNED_IP_HEADER.lower()
+_RECEIPT_HEADER_LOWER = RECEIPT_HEADER.lower()
 
 
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
@@ -107,6 +109,7 @@ class _Grant:
     expires_at: datetime
     monotonic_deadline: float
     remaining: int
+    reservation_key: str | None = None
 
 
 class _State:
@@ -116,9 +119,12 @@ class _State:
         strict_grants: bool = False,
         ticket_admission: Callable[[MissionTicket], bool] | None = None,
         grant_active: Callable[[str], bool | str] | None = None,
+        journal: RelayDigestJournal | None = None,
     ) -> None:
         if strict_grants and not callable(ticket_admission):
             raise ValueError("Strict egress grants require a trusted ticket admission callback")
+        if journal is not None and (not strict_grants or not isinstance(journal, RelayDigestJournal)):
+            raise ValueError("Relay digest journal requires strict grants")
         if grant_active is not None and not callable(grant_active):
             raise ValueError("grant_active must be callable")
         if policy.max_requests_per_second is not None and (
@@ -132,6 +138,7 @@ class _State:
         self.strict_grants = strict_grants
         self.ticket_admission = ticket_admission
         self.grant_active = grant_active
+        self.journal = journal
         self.networks = tuple(ipaddress.ip_network(value, strict=False) for value in policy.allowed_ip_networks)
         self.lock = Lock()
         self.requests = 0
@@ -146,6 +153,7 @@ class _State:
     def issue_grant(
         self, ticket: MissionTicket, *, expires_at: datetime, max_requests: int | None = None,
         lease_id: str | None = None, operation: tuple[str, str] | None = None,
+        reservation_key: str | None = None,
     ) -> str:
         """Mint a one-ticket capability after trusted admission confirmation."""
 
@@ -168,6 +176,11 @@ class _State:
         budget = ticket.request_budget if max_requests is None else max_requests
         if not isinstance(budget, int) or isinstance(budget, bool) or budget < 1 or budget > ticket.request_budget:
             raise ValueError("Grant budget must be positive and no larger than the ticket budget")
+        if self.journal is not None and (
+            lease_id is None or operation is None or budget != 1
+            or not isinstance(reservation_key, str) or not reservation_key
+        ):
+            raise ValueError("Journaled grants require a lease and exact one-use reservation")
         allowlist = frozenset(ticket.request_allowlist or (("GET", ticket.target_url),))
         if operation is not None:
             if (not isinstance(operation, tuple) or len(operation) != 2
@@ -189,7 +202,8 @@ class _State:
         token = secrets.token_urlsafe(32)
         digest = hashlib.sha256(token.encode("ascii")).hexdigest()
         grant = _Grant(ticket.ticket_id, lease_id, allowlist, expires_at,
-                       time.monotonic() + (expires_at - now).total_seconds(), budget)
+                       time.monotonic() + (expires_at - now).total_seconds(), budget,
+                       reservation_key)
         with self.lock:
             prior = self.ticket_contracts.get(ticket.ticket_id)
             if prior is not None and prior != ticket:
@@ -333,6 +347,12 @@ class _State:
         with self.lock:
             self.decisions.append(decision)
 
+    def journal_grant(self, token: str | None) -> _Grant | None:
+        if token is None:
+            return None
+        with self.lock:
+            return self.grants.get(hashlib.sha256(token.encode("ascii")).hexdigest())
+
     def pin(self, url: str) -> tuple[str, str, int, str]:
         self.policy.check_window()
         self.policy.check_url(url)
@@ -413,13 +433,18 @@ class ScopedEgressProxy:
     def requires_grant(self) -> bool:
         return self._state.strict_grants
 
+    @property
+    def digest_journal(self) -> RelayDigestJournal | None:
+        return self._state.journal
+
     def issue_grant(
         self, ticket: MissionTicket, *, expires_at: datetime, max_requests: int | None = None,
         lease_id: str | None = None, operation: tuple[str, str] | None = None,
+        reservation_key: str | None = None,
     ) -> str:
         return self._state.issue_grant(ticket, expires_at=expires_at,
                                        max_requests=max_requests, lease_id=lease_id,
-                                       operation=operation)
+                                       operation=operation, reservation_key=reservation_key)
 
     def revoke_grant(self, token: str) -> bool:
         return self._state.revoke_grant(token)
@@ -451,17 +476,29 @@ def _handler_type(state: _State) -> type[BaseHTTPRequestHandler]:
             extra_headers: tuple[tuple[str, str], ...] = (),
         ) -> None:
             self.send_response_only(status)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Connection", "close")
-            self.send_header("Cache-Control", "no-store")
-            for name, value in extra_headers:
-                if name.lower() not in _HOP_HEADERS | {"content-type", "content-length", "cache-control"}:
-                    self.send_header(name, value)
+            for name, value in self._sent_headers(body, content_type, extra_headers):
+                self.send_header(name, value)
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)
             self.close_connection = True
+
+        @staticmethod
+        def _sent_headers(
+            body: bytes, content_type: str,
+            extra_headers: tuple[tuple[str, str], ...],
+        ) -> tuple[tuple[str, str], ...]:
+            fields = [
+                ("Content-Type", content_type), ("Content-Length", str(len(body))),
+                ("Connection", "close"), ("Cache-Control", "no-store"),
+            ]
+            fields.extend(
+                (name, value) for name, value in extra_headers
+                if name.lower() not in _HOP_HEADERS | {
+                    "content-type", "content-length", "cache-control",
+                }
+            )
+            return tuple(fields)
 
         def _reject(self, status: int, code: str, *, url: str = "", ip: str = "") -> None:
             origin = ""
@@ -631,13 +668,42 @@ def _handler_type(state: _State) -> type[BaseHTTPRequestHandler]:
                         if name.lower() not in _HOP_HEADERS | {
                             "content-type", "content-length", "cache-control",
                             _PINNED_IP_HEADER_LOWER, _GRANT_HEADER_LOWER,
+                            _RECEIPT_HEADER_LOWER,
                         }
                     )
                     content_types = [value for name, value in response_headers if name.lower() == "content-type"]
+                    content_type = content_types[0] if content_types else "application/octet-stream"
+                    extra_headers = safe_headers + ((PINNED_IP_HEADER, pinned_ip),)
+                    if state.journal is not None:
+                        grant = state.journal_grant(grant_token)
+                        if (grant is None or grant.lease_id is None
+                                or grant.reservation_key is None or grant_token is None):
+                            self._reject(502, "RELAY_JOURNAL_BINDING_MISSING", url=url, ip=pinned_ip)
+                            return
+                        receipt = secrets.token_urlsafe(24)
+                        extra_headers += ((RECEIPT_HEADER, receipt),)
+                        try:
+                            state.journal.record_forward(
+                                receipt=receipt, grant_token=grant_token,
+                                reservation_key=grant.reservation_key,
+                                ticket_id=grant.ticket_id, lease_id=grant.lease_id,
+                                method=self.command, url=url,
+                                request_headers=tuple(
+                                    (name, value) for name, value in self.headers.items()
+                                    if name.lower() != _GRANT_HEADER_LOWER
+                                ),
+                                request_body=body, status=response.status,
+                                response_headers=self._sent_headers(
+                                    response_body, content_type, extra_headers,
+                                ),
+                                response_body=response_body, pinned_ip=pinned_ip,
+                            )
+                        except Exception:
+                            self._reject(502, "RELAY_JOURNAL_UNAVAILABLE", url=url, ip=pinned_ip)
+                            return
                     self._send(
                         response.status, response_body,
-                        content_type=content_types[0] if content_types else "application/octet-stream",
-                        extra_headers=safe_headers + ((PINNED_IP_HEADER, pinned_ip),),
+                        content_type=content_type, extra_headers=extra_headers,
                     )
                     state.record(EgressDecision(self.command, canonical_origin(url), urlsplit(url).path, response.status, "FORWARDED", pinned_ip))
                 finally:
@@ -687,12 +753,13 @@ def start_egress_proxy(
     strict_grants: bool = False,
     ticket_admission: Callable[[MissionTicket], bool] | None = None,
     grant_active: Callable[[str], bool | str] | None = None,
+    journal: RelayDigestJournal | None = None,
 ) -> Iterator[ScopedEgressProxy]:
     """Start a loopback relay; the caller must firewall workers to this port."""
 
     state = _State(policy, limits or EgressLimits(), tls_context,
                    strict_grants=strict_grants, ticket_admission=ticket_admission,
-                   grant_active=grant_active)
+                   grant_active=grant_active, journal=journal)
     class RelayHTTPServer(ThreadingHTTPServer):
         # A concurrent burst must reach the grant counter, where the one-use
         # decision is atomic, instead of being reset by the socket backlog.

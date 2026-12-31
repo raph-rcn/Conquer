@@ -107,7 +107,7 @@ def _dispatch_lease(
         raw = result_file.read_bytes()
         if store.current_lease_id(lease.ticket.id, lease.ticket.mission) != lease.lease_id:
             raise IsolationUnavailable("Disposable lease expired before result commit")
-        result = _result_from_wire(raw, lease)
+        result = _result_from_wire(raw, lease, mode=mode)
         if mode != "observed_read_verifier":
             asyncio.run(store.record_result(lease, result))
         return result

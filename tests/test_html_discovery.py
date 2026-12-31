@@ -18,11 +18,12 @@ from psycopg import sql
 import pytest
 
 from swarm_harness.auth_discovery import AuthPlan, DiscoveryBlocked
+from swarm_harness.artifacts import ArtifactStore
 from swarm_harness.autonomous_html import (
     AutonomousHtmlRouteController, HtmlLoopLimits, RegisteredHtmlCaptureWorker,
 )
 from swarm_harness.contracts import EngagementPolicy, TicketStatus
-from swarm_harness.coordination import DynamicCoordinator, RunState
+from swarm_harness.coordination import DynamicCoordinator, Lease, RunState, WorkerVerdict
 from swarm_harness.egress_proxy import EgressLimits, start_egress_proxy
 from swarm_harness.html_discovery import (
     ApprovedReadRoute, AuthenticatedResourceCaptureWorker, RouteTier,
@@ -32,6 +33,33 @@ from swarm_harness.policy import PolicyBlocked
 from swarm_harness.proxied_http import ProxiedHttpExecutor
 from swarm_harness.secure_artifacts import SecureArtifactStore
 from swarm_harness.storage import PostgresStore, migrate
+
+
+def test_html_capture_does_not_persist_credential_lookup_text(tmp_path: Path) -> None:
+    base = "http://127.0.0.1:8000"
+    policy = EngagementPolicy(
+        engagement_id="html-private-detail", allowed_origins=(base,),
+        allowed_personas=("owner",), allowed_actions=("authenticate", "read"),
+        allowed_ip_networks=("127.0.0.1/32",), allow_mutations=True,
+    )
+    secret = "password=hidden-value"
+
+    def missing_credential(_persona: str) -> str:
+        raise RuntimeError(secret)
+
+    plan = AuthPlan(base + "/session", base + "/identity",
+                    {"owner": "tenant-owner"}, missing_credential)
+    worker = AuthenticatedResourceCaptureWorker(
+        policy, plan, ArtifactStore(tmp_path / "artifacts"), object(),
+        executor_for_lease=lambda _lease: None,
+    )
+    ticket = html_seed(policy, plan, "owner", base + "/workspace")
+    result = asyncio.run(worker.execute(Lease(
+        ticket, "private-detail-lease", "local-owner", 1, 100, None,
+    )))
+    assert result.verdict is WorkerVerdict.BLOCKED
+    assert result.detail == "Authenticated capture blocked (DiscoveryBlocked)"
+    assert secret not in result.detail
 
 
 @contextmanager

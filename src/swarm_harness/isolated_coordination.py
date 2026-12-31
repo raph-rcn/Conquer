@@ -29,6 +29,7 @@ from .coordination import DynamicCoordinator, HelpRequest, Lease, RunSummary, Wo
 from .form_login import FormLoginRecipe
 from .html_discovery import RouteTier
 from .isolated_rpc_controller import HtmlSourceRef, LeaseRpcAuthority
+from .isolated_read_verifier import VERIFIER_ROLES
 from .verifier_followup import ProofReadyCandidate
 from .storage import PostgresStore, StoredTicket, _mission_from_record
 
@@ -317,7 +318,9 @@ class DockerComposeBoundary:
             raise IsolationUnavailable("Running relay could not be attested") from exc
 
 
-def _result_from_wire(raw: bytes, lease: Lease) -> WorkerResult:
+def _result_from_wire(
+    raw: bytes, lease: Lease, *, mode: str | None = None,
+) -> WorkerResult:
     if len(raw) > 1024 * 1024:
         raise IsolationUnavailable("Container result exceeded one MiB")
     try:
@@ -375,10 +378,50 @@ def _result_from_wire(raw: bytes, lease: Lease) -> WorkerResult:
                 candidate_id=candidate_row["candidate_id"],
             ) if candidate_row is not None else None
         )
+        verdict = WorkerVerdict(payload["verdict"])
+        detail = {
+            WorkerVerdict.OBSERVED: "Isolated worker observed admitted action; inspect evidence",
+            WorkerVerdict.PLANNED: "Isolated worker proposed bounded work; controller admission required",
+            WorkerVerdict.CANDIDATE: "Isolated worker submitted candidate; independent proof required",
+            WorkerVerdict.TESTED_NEGATIVE: "Isolated worker reported tested negative; inspect evidence",
+            WorkerVerdict.BLOCKED: "Isolated worker blocked; inspect policy and evidence events",
+            WorkerVerdict.INCOMPLETE: "Isolated worker incomplete; inspect evidence and lease events",
+            WorkerVerdict.HELP_REQUESTED: "Isolated worker requested help; inspect typed request",
+        }[verdict]
+        if mode == "observed_read_verifier":
+            if verdict not in {WorkerVerdict.OBSERVED, WorkerVerdict.BLOCKED,
+                               WorkerVerdict.INCOMPLETE}:
+                raise ValueError("verifier returned an unsupported verdict")
+
+            def unique_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+                value: dict[str, object] = {}
+                for key, item in pairs:
+                    if key in value:
+                        raise ValueError("verifier detail repeats a field")
+                    value[key] = item
+                return value
+
+            typed = json.loads(payload["detail"], object_pairs_hook=unique_pairs)
+            refs = typed.get("verifier_refs") if isinstance(typed, dict) else None
+            if (not isinstance(typed, dict) or set(typed) != {"verifier_refs"}
+                    or not isinstance(refs, dict)
+                    or any(role not in VERIFIER_ROLES
+                           and re.fullmatch(r"failed_auth_[0-7]", role) is None
+                           for role in refs)
+                    or any(not isinstance(ref, str) or _SHA256.fullmatch(ref) is None
+                           for ref in refs.values())
+                    or len(refs) != len(set(refs.values()))
+                    or len(refs) != len(evidence)
+                    or set(refs.values()) != set(evidence)
+                    or (verdict is WorkerVerdict.OBSERVED
+                        and set(refs) != set(VERIFIER_ROLES))):
+                raise ValueError("verifier detail is not a digest-only role map")
+            detail = json.dumps({"verifier_refs": refs}, sort_keys=True,
+                                separators=(",", ":"))
         return WorkerResult(
-            ticket_id=payload["ticket_id"], verdict=WorkerVerdict(payload["verdict"]),
+            ticket_id=payload["ticket_id"], verdict=verdict,
             evidence_ids=tuple(evidence), cost_usd=Decimal(payload["cost_usd"]),
-            detail=payload["detail"], new_tickets=tuple(children),
+            detail=detail, new_tickets=tuple(children),
             help_requests=help_requests, candidate=candidate,
         )
     except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
@@ -452,6 +495,8 @@ class DockerComposeLeaseWorker:
                     pass
                 await process.wait()
             raise
+        except OSError as exc:
+            raise IsolationUnavailable("Container launch or I/O unavailable") from exc
         finally:
             folder.cleanup()
 
@@ -777,7 +822,22 @@ class DockerComposeRpcLeaseWorker:
                 raise IsolationUnavailable("RPC container worker exited without a valid result")
             if self.store.current_lease_id(lease.ticket.id, mission) != lease.lease_id:
                 raise IsolationUnavailable("RPC container result arrived after its lease was lost")
-            return _result_from_wire(stdout, lease)
+            result = _result_from_wire(stdout, lease, mode=mode)
+            if self.authority.relay_journal is not None and mode != "anonymous_bootstrap":
+                refs = [*result.evidence_ids]
+                if result.candidate is not None:
+                    refs.extend((*result.candidate.baseline_artifacts,
+                                 *result.candidate.proof_artifacts,
+                                 *result.candidate.control_artifacts))
+                refs.extend(ref for request in result.help_requests
+                            for ref in request.evidence_ids)
+                await asyncio.to_thread(
+                    self.authority.assert_relay_result_evidence,
+                    lease, tuple(dict.fromkeys(refs)),
+                )
+            return result
+        except OSError as exc:
+            raise IsolationUnavailable("RPC container launch or I/O unavailable") from exc
         finally:
             try:
                 self.authority.revoke(lease.lease_id)

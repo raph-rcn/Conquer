@@ -13,7 +13,7 @@ from typing import Callable
 from .artifacts import ArtifactStore
 from .brokered_http import BrokeredAuthenticationError, BrokeredHttpAdapter, ExecutorFactory
 from .contracts import Candidate, EngagementPolicy, MissionTicket
-from .coordination import Lease, WorkerResult, WorkerVerdict
+from .coordination import Lease, WorkerResult, WorkerVerdict, safe_failure_category
 from .persona_sessions import PersonaSessionBroker
 from .policy import PolicyBlocked, PolicyEnforcer
 
@@ -160,9 +160,15 @@ class LocalAuthzHunter:
         except BrokeredAuthenticationError as exc:
             for exchange in exc.exchanges:
                 capture_exchange(exchange)
-            return WorkerResult(self.mission.ticket_id, WorkerVerdict.INCOMPLETE, tuple(evidence), detail=str(exc))
+            return WorkerResult(
+                self.mission.ticket_id, WorkerVerdict.INCOMPLETE, tuple(evidence),
+                detail="Hunter authentication incomplete (BrokeredAuthenticationError)",
+            )
         except (PolicyBlocked, OSError, TimeoutError, ValueError, json.JSONDecodeError) as exc:
-            return WorkerResult(self.mission.ticket_id, WorkerVerdict.BLOCKED, tuple(evidence), detail=f"{type(exc).__name__}: {exc}")
+            return WorkerResult(
+                self.mission.ticket_id, WorkerVerdict.BLOCKED, tuple(evidence),
+                detail=f"Hunter blocked ({safe_failure_category(exc)})",
+            )
         finally:
             if authenticated is not None:
                 client.close_session(authenticated.key)

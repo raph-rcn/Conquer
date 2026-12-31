@@ -30,7 +30,7 @@ from .live_engagement import (
     run_prepared_engagement,
 )
 from .live_runtime import (
-    provision_local_live_runtime, read_external_artifact_key,
+    derive_relay_journal_key, provision_local_live_runtime, read_external_artifact_key,
     validate_pinned_image_reference,
 )
 from .bootstrap_entry import (
@@ -211,6 +211,7 @@ def main(argv: list[str] | None = None) -> int:
                 config, store, artifacts, plan, review=review,
                 compose_file=compose_file, project=args.project,
                 pinned_image=args.pinned_image,
+                relay_journal_key=derive_relay_journal_key(artifact_key),
             ) as runtime:
                 summary = asyncio.run(run_prepared_engagement(
                     config, store, plan, runtime.worker,

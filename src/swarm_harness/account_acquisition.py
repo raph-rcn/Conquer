@@ -29,7 +29,7 @@ from uuid import NAMESPACE_URL, uuid5
 from .artifacts import ArtifactStore
 from .brokered_http import BrokeredAuthenticationError, BrokeredHttpAdapter, ExecutorFactory
 from .contracts import EngagementPolicy, MissionTicket, TicketStatus
-from .coordination import DynamicCoordinator, Lease, WorkerResult, WorkerVerdict
+from .coordination import DynamicCoordinator, Lease, WorkerResult, WorkerVerdict, safe_failure_category
 from .mailbox_prerequisites import (
     ChallengeKind, ChallengeRequest, ChallengeStatus, MailChallengeController,
     MailboxBlocked, ManualReason, SecretReference,
@@ -425,7 +425,7 @@ class _PhaseWorker:
                 raise PolicyBlocked("account ticket disagrees with exact recipe")
         except PolicyBlocked as exc:
             return WorkerResult(mission.ticket_id, WorkerVerdict.BLOCKED,
-                                detail=f"Account phase blocked: {exc}")
+                                detail=f"Account phase blocked ({safe_failure_category(exc)})")
         sequence = 0
         def reserve(_ticket: MissionTicket, method: str, url: str, action: str) -> None:
             nonlocal sequence

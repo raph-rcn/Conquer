@@ -21,7 +21,7 @@ from uuid import NAMESPACE_URL, uuid5
 from .artifacts import ArtifactStore
 from .brokered_http import BrokeredAuthenticationError, BrokeredHttpAdapter, ExecutorFactory
 from .contracts import EngagementPolicy, MissionTicket
-from .coordination import Lease, WorkerResult, WorkerVerdict
+from .coordination import Lease, WorkerResult, WorkerVerdict, safe_failure_category
 from .persona_sessions import PersonaSessionBroker, SessionError
 from .policy import PolicyBlocked, PolicyEnforcer
 from .storage import StoredTicket
@@ -308,12 +308,13 @@ class LocalPersonaBaselineWorker:
             for exchange in exc.exchanges:
                 capture(exchange)
             return WorkerResult(
-                self.mission.ticket_id, WorkerVerdict.INCOMPLETE, tuple(evidence), detail=str(exc),
+                self.mission.ticket_id, WorkerVerdict.INCOMPLETE, tuple(evidence),
+                detail="Baseline authentication incomplete (BrokeredAuthenticationError)",
             )
         except (PolicyBlocked, OSError, TimeoutError, PlanningEvidenceError, SessionError) as exc:
             return WorkerResult(
                 self.mission.ticket_id, WorkerVerdict.BLOCKED, tuple(evidence),
-                detail=f"{type(exc).__name__}: {exc}",
+                detail=f"Baseline blocked ({safe_failure_category(exc)})",
             )
         finally:
             if authenticated is not None:

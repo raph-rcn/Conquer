@@ -21,15 +21,18 @@ import pytest
 from swarm_harness.account_acquisition import (
     AccountIntent, AccountProvenance, AccountState, AliasLedger,
     BootstrapState, GeneratedCredentialVault, LocalAccountAcquisition,
-    LocalRegistrationRecipe, assess_account_bootstrap,
+    LocalRegistrationRecipe, _PhaseWorker, _ticket, assess_account_bootstrap,
 )
+from swarm_harness.artifacts import ArtifactStore
 from swarm_harness.contracts import EngagementPolicy, TicketStatus
+from swarm_harness.coordination import Lease, WorkerVerdict
 from swarm_harness.egress_proxy import EgressLimits, start_egress_proxy
 from swarm_harness.mailbox_prerequisites import (
     JsonlMailboxAudit, MailboxMessage, MailChallengeController,
     ManualReason, SecretReference,
 )
 from swarm_harness.proxied_http import ProxiedHttpExecutor
+from swarm_harness.policy import PolicyBlocked, PolicyEnforcer
 from swarm_harness.secure_artifacts import SecureArtifactStore
 from swarm_harness.storage import PostgresStore, migrate
 
@@ -296,6 +299,31 @@ def test_unknown_signup_contract_is_structured_blocked() -> None:
     assert assess_account_bootstrap(
         external_policy, _recipe("https://live.example"),
     ).state is BootstrapState.BLOCKED
+
+
+def test_account_phase_result_does_not_persist_policy_exception_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base = "http://127.0.0.1:8000"
+    policy = _policy(base)
+    recipe = _recipe(base)
+    ticket = _ticket(policy, "owner", recipe.register_url, "register", (), recipe)
+    worker = _PhaseWorker(
+        policy, recipe, ArtifactStore(tmp_path / "artifacts"), object(), "register",
+        lambda _lease: None, alias="owner@example.invalid", password="unused-password",
+    )
+    secret = "https://user:password@target.invalid/?token=hidden"
+
+    def deny_with_secret(*_args, **_kwargs) -> None:
+        raise PolicyBlocked(secret)
+
+    monkeypatch.setattr(PolicyEnforcer, "check_ticket", deny_with_secret)
+    result = worker._execute_sync(Lease(
+        ticket, "private-detail-lease", "local-owner", 1, 100, None,
+    ))
+    assert result.verdict is WorkerVerdict.BLOCKED
+    assert result.detail == "Account phase blocked (PolicyBlocked)"
+    assert secret not in result.detail
 
 
 def test_generated_credential_vault_rejects_repo_path_and_symlink(tmp_path: Path) -> None:

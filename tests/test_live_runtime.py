@@ -137,6 +137,44 @@ def test_runtime_rejects_missing_review_before_bridge(
             pass
 
 
+def test_reviewed_runtime_requires_private_relay_journal_before_bridge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _config(tmp_path)
+    review = _local_review(config, monkeypatch)
+    plan = config.auth_plan({
+        "RUNTIME_OWNER_PASSWORD": "private-owner",
+        "RUNTIME_PEER_PASSWORD": "private-peer",
+    })
+    store = PostgresStore("postgresql://unused.invalid/none", config.policy.engagement_id, "public")
+    artifacts = SecureArtifactStore(tmp_path / "artifacts", key=os.urandom(32))
+    monkeypatch.setattr(live_runtime, "start_egress_proxy",
+                        lambda *_a, **_kw: pytest.fail("relay must not start"))
+    with pytest.raises(IsolationUnavailable, match="relay journal key"):
+        with live_runtime.provision_local_live_runtime(
+            config, store, artifacts, plan, review=review,
+            compose_file=ROOT / "compose.local-live.yaml",
+            project="liveruntimetest", pinned_image=PINNED,
+        ):
+            pass
+    (artifacts.root / "relay-digest.sqlite3").symlink_to(tmp_path / "outside")
+    with pytest.raises(IsolationUnavailable, match="relay digest journal"):
+        with live_runtime.provision_local_live_runtime(
+            config, store, artifacts, plan, review=review,
+            compose_file=ROOT / "compose.local-live.yaml",
+            project="liveruntimetest", pinned_image=PINNED,
+            relay_journal_key=b"local-test-relay-key".ljust(32, b"!"),
+        ):
+            pass
+
+
+def test_relay_key_derivation_is_stable_and_domain_separated() -> None:
+    first = live_runtime.derive_relay_journal_key(b"a" * 32)
+    assert len(first) == 32 and first != b"a" * 32
+    assert first == live_runtime.derive_relay_journal_key(b"a" * 32)
+    assert first != live_runtime.derive_relay_journal_key(b"b" * 32)
+
+
 def test_local_runtime_starts_attests_and_tears_down_without_target_io(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -164,10 +202,12 @@ def test_local_runtime_starts_attests_and_tears_down_without_target_io(
         config, store, artifacts, plan, review=review,
         compose_file=ROOT / "compose.local-live.yaml",
         project="liveruntimetest", pinned_image=PINNED,
+        relay_journal_key=b"local-test-relay-key".ljust(32, b"!"),
     ) as runtime:
         assert runtime.worker.store is store
         assert runtime.authority.store is store
         assert runtime.proxy.requires_grant
+        assert runtime.proxy.digest_journal is runtime.authority.relay_journal
         assert runtime.relay_port > 0 and runtime.rpc_port > 0
         assert runtime.relay_bind_host == "127.0.0.1"
         assert runtime.rpc_bind_host == "127.0.0.1"
@@ -242,6 +282,7 @@ def test_real_local_runtime_dispatches_one_isolated_discovery_lease(
                     config, store, artifacts, plan, review=review,
                     compose_file=ROOT / "compose.local-live.yaml",
                     project=project, pinned_image=pinned,
+                    relay_journal_key=b"local-test-relay-key".ljust(32, b"!"),
                 ) as runtime:
                     assert runtime.relay_bind_host == runtime.rpc_bind_host == "127.0.0.1"
                     summary = asyncio.run(run_isolated_coordinator(

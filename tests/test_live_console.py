@@ -178,3 +178,35 @@ def test_live_projection_pages_durable_events_without_payload_leak(db_store) -> 
         source.events(store.engagement_id, limit=101)
     with pytest.raises(KeyError):
         source.snapshot("absent-engagement")
+
+
+def test_failure_projection_classifies_fixed_and_legacy_reasons(db_store) -> None:
+    store, policy = db_store
+    plan = AuthPlan(
+        "http://127.0.0.1:12345/session",
+        "http://127.0.0.1:12345/api/me",
+        {"owner": "tenant-a"}, lambda _persona: "synthetic-password",
+    )
+    ticket = discovery_seed(policy, plan, "owner")
+    store.admit_ticket(ticket)
+    cases = (
+        ("TimeoutError", "TRANSPORT_FAILURE"),
+        ("OSError", "TRANSPORT_FAILURE"),
+        ("LeaseLost", "LEASE_LOST"),
+        ("CancelledError", "WORKER_CANCELLED"),
+        ("ConnectionError: legacy private detail", "TRANSPORT_FAILURE"),
+        ("WorkerException", "UNCLASSIFIED_FAILURE"),
+    )
+    with psycopg.connect(store.dsn) as conn:
+        conn.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(store.schema)))
+        for reason, _expected in cases:
+            conn.execute(
+                """INSERT INTO events(engagement_id,ticket_id,event_type,payload)
+                   VALUES (%s,%s,'WORKER_FAILURE',%s)""",
+                (store.engagement_id, ticket.id, Jsonb({"reason": reason})),
+            )
+    projected = LiveConsoleSource(store.dsn, store.schema).events(store.engagement_id)
+    failure_codes = [item["reason_code"] for item in projected["events"]
+                     if item["kind"] == "WORKER_FAILURE"]
+    assert failure_codes == [expected for _reason, expected in cases]
+    assert "legacy private detail" not in json.dumps(projected)

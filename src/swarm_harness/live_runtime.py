@@ -10,11 +10,14 @@ from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
+import hashlib
+import hmac
 import os
 from pathlib import Path
 import re
 import socket
 import socketserver
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -31,6 +34,7 @@ from .isolated_coordination import (
 )
 from .isolated_rpc_controller import LeaseRpcAuthority, LeaseRpcServer
 from .live_engagement import LiveEngagementConfig, LiveEngagementReview, _check_review as _check_live_review
+from .relay_digest_journal import RelayDigestJournal
 from .secure_artifacts import SecureArtifactStore
 from .storage import PostgresStore
 
@@ -64,6 +68,16 @@ def read_external_artifact_key(path: str | Path) -> bytes:
     if len(key) != 32:
         raise IsolationUnavailable("External artifact key changed while reading")
     return key
+
+
+def derive_relay_journal_key(artifact_key: bytes) -> bytes:
+    """Domain-separate a durable receipt key from the external artifact key."""
+
+    if not isinstance(artifact_key, bytes) or len(artifact_key) != 32:
+        raise IsolationUnavailable("An external 32-byte artifact key is required")
+    return hmac.new(
+        artifact_key, b"conquer/relay-digest-journal/v1", hashlib.sha256,
+    ).digest()
 
 
 def _copy(source: socket.socket, destination: socket.socket) -> None:
@@ -140,6 +154,7 @@ def provision_local_live_runtime(
     artifacts: SecureArtifactStore, plan: AuthPlan | None, *,
     review: LiveEngagementReview | BootstrapReview | None,
     compose_file: Path, project: str, pinned_image: str,
+    relay_journal_key: bytes | None = None,
     startup_seconds: float = 30.0,
 ) -> Iterator[LocalLiveRuntime]:
     """Start, attest and tear down the local relay-only worker boundary.
@@ -169,9 +184,21 @@ def provision_local_live_runtime(
             or store.engagement_id != config.policy.engagement_id
             or not 1 <= startup_seconds <= 120):
         raise IsolationUnavailable("Live runtime needs matching canonical authority and pinned image")
+    if type(config) is LiveEngagementConfig and (
+        not isinstance(relay_journal_key, bytes) or len(relay_journal_key) < 32
+    ):
+        raise IsolationUnavailable("Reviewed live runtime requires a controller-held relay journal key")
     # Checking the exact persona/password values is delegated to the run
     # preflight; this factory never logs or serializes them.
     with ExitStack() as stack:
+        journal = None
+        if type(config) is LiveEngagementConfig:
+            try:
+                journal = RelayDigestJournal(
+                    artifacts.root / "relay-digest.sqlite3", key=relay_journal_key,
+                )
+            except (OSError, sqlite3.Error, ValueError) as exc:
+                raise IsolationUnavailable("Private relay digest journal is unavailable") from exc
         proxy = stack.enter_context(start_egress_proxy(
             config.policy,
             EgressLimits(
@@ -187,6 +214,7 @@ def provision_local_live_runtime(
                 ticket.ticket_id, ticket,
             ) is not None,
             grant_active=lambda ticket_id: store.current_lease_id(ticket_id),
+            journal=journal,
         ))
         # Docker Desktop's host.docker.internal forwards to host loopback.
         # Keep both controller listeners off every LAN interface.
@@ -200,7 +228,9 @@ def provision_local_live_runtime(
             bridge_thread.join(timeout=3)
 
         stack.callback(close_bridge)
-        authority = LeaseRpcAuthority(store, config.policy, proxy, artifacts)
+        authority = LeaseRpcAuthority(
+            store, config.policy, proxy, artifacts, relay_journal=journal,
+        )
         rpc = stack.enter_context(LeaseRpcServer(authority, host=_HOST_BIND, port=0))
         compose_env = {
             **os.environ,

@@ -36,6 +36,7 @@ from .isolated_form_contract import (
 )
 from .mapping import CapturedExchange as MappedExchange
 from .policy import PolicyBlocked, PolicyEnforcer
+from .relay_digest_journal import GrantBinding, RelayDigestJournal, RelayEvidenceMismatch
 from .secure_artifacts import SecureArtifactStore
 from .storage import PostgresStore
 from .verifier_followup import ProofReadyCandidate
@@ -81,8 +82,12 @@ class _Session:
 
 class LeaseRpcAuthority:
     def __init__(self, store: PostgresStore, policy: EngagementPolicy,
-                 proxy: ScopedEgressProxy, artifacts: SecureArtifactStore) -> None:
+                 proxy: ScopedEgressProxy, artifacts: SecureArtifactStore,
+                 *, relay_journal: RelayDigestJournal | None = None) -> None:
+        if relay_journal is not None and getattr(proxy, "digest_journal", None) is not relay_journal:
+            raise ValueError("RPC authority and relay must share the same digest journal")
         self.store, self.policy, self.proxy, self.artifacts = store, policy, proxy, artifacts
+        self.relay_journal = relay_journal
         self._sessions: dict[str, _Session] = {}
         self._lock = RLock()
 
@@ -322,6 +327,45 @@ class LeaseRpcAuthority:
             raise LeaseRpcDenied("Lease is expired, stopped, or changed")
         return session
 
+    def _assert_relay_evidence(self, session: _Session, refs: tuple[str, ...]) -> None:
+        """Require every isolated HTTP result ref to match this lease's relay."""
+
+        if self.relay_journal is None:
+            return
+        if len(refs) > 100 or any(
+            not isinstance(ref, str) or _DIGEST.fullmatch(ref) is None
+            or ref not in session.uploaded for ref in refs
+        ):
+            raise LeaseRpcDenied("Result evidence was not uploaded by this lease")
+        grants = tuple(
+            GrantBinding(token, key, method, url)
+            for key, (token, method, url, _action) in session.grants.items()
+        )
+        for ref in set(refs):
+            try:
+                self.relay_journal.verify_exchange(
+                    ticket_id=session.lease.ticket.id,
+                    lease_id=session.lease.lease_id,
+                    evidence_hash=ref, capture_bytes=self.artifacts.get(ref),
+                    grants=grants,
+                )
+            except (RelayEvidenceMismatch, OSError, ValueError, KeyError) as exc:
+                raise LeaseRpcDenied("Result evidence lacks matching relay bytes") from exc
+
+    def assert_relay_result_evidence(self, lease: Lease, refs: tuple[str, ...]) -> None:
+        """Check a completed RPC worker result before coordinator commit."""
+
+        if self.relay_journal is None:
+            return
+        with self._lock:
+            session = self._sessions.get(lease.lease_id)
+        if session is None or session.lease.ticket.id != lease.ticket.id:
+            raise LeaseRpcDenied("Result lacks a current isolated session")
+        with session.lock:
+            if self.store.current_lease_id(lease.ticket.id, lease.ticket.mission) != lease.lease_id:
+                raise LeaseRpcDenied("Result lease is expired, stopped, or changed")
+            self._assert_relay_evidence(session, refs)
+
     def dispatch(self, ticket_id: str, lease_id: str, capability: str,
                  operation: str, payload: dict) -> dict:
         if not isinstance(payload, dict):
@@ -397,9 +441,10 @@ class LeaseRpcAuthority:
             if remaining <= 0:
                 raise LeaseRpcDenied("Lease expired after durable reservation")
             expiry = datetime.now(timezone.utc) + timedelta(seconds=min(30.0, remaining))
+            grant_kwargs = {"reservation_key": key} if self.relay_journal is not None else {}
             grant = self.proxy.issue_grant(
                 mission, lease_id=lease.lease_id, expires_at=expiry,
-                max_requests=1, operation=(method, url),
+                max_requests=1, operation=(method, url), **grant_kwargs,
             )
             session.grants[key] = (grant, method, url, action)
             return {"grant": grant, "new": True}
@@ -473,12 +518,32 @@ class LeaseRpcAuthority:
             record = dict(payload["capture"])
             record["observed_at"] = datetime.fromisoformat(record["observed_at"])
             mapped = MappedExchange(**record)
+            if self.relay_journal is not None:
+                try:
+                    self.relay_journal.reconcile_capture(
+                        ticket_id=mission.ticket_id, lease_id=lease.lease_id,
+                        capture_id=mapped.capture_id,
+                        capture_bytes=self.artifacts.get(mapped.evidence_hash),
+                        grants=tuple(
+                            GrantBinding(token, key, method, url)
+                            for key, (token, method, url, _action) in session.grants.items()
+                        ),
+                    )
+                except (RelayEvidenceMismatch, OSError, ValueError, KeyError) as exc:
+                    raise LeaseRpcDenied("Workflow capture lacks matching relay bytes") from exc
             return {"accepted": self.store.record_workflow_capture(lease, mapped)}
         if operation == "negative_proof":
             if set(payload) != {"baseline_artifacts", "control_artifacts", "tested_artifacts"}:
                 raise LeaseRpcDenied("Negative proof fields disagree")
             if session.mode != "observed_read":
                 raise LeaseRpcDenied("Only observed-read worker can record a negative proof")
+            if any(not isinstance(payload[name], list) or not payload[name]
+                   for name in ("baseline_artifacts", "control_artifacts", "tested_artifacts")):
+                raise LeaseRpcDenied("Negative proof requires typed artifact roles")
+            self._assert_relay_evidence(session, tuple(
+                ref for name in ("baseline_artifacts", "control_artifacts", "tested_artifacts")
+                for ref in payload[name]
+            ))
             return {"accepted": self.store.record_negative_proof(
                 lease,
                 baseline_artifacts=tuple(payload["baseline_artifacts"]),

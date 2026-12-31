@@ -27,9 +27,10 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 from .contracts import CandidateStatus, TicketStatus
+from .controller_decision_journal import DECISION_REASON_CODES, DECISION_STATES
 from .dashboard import public_payload
 from .dashboard_source import PostgresDashboardSource, _EVENT_KINDS, _surface
-from .storage import PostgresStore, _policy_identity, _validate_schema
+from .storage import POLICY_IDENTITY_VERSION, PostgresStore, _policy_identity, _validate_schema
 
 
 _ID = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
@@ -71,10 +72,14 @@ def _refs(value: object) -> list[str]:
 def _reason_code(kind: str, reason: object) -> str | None:
     if kind != "WORKER_FAILURE" or not isinstance(reason, str):
         return None
-    if reason.startswith(("TimeoutError:", "ConnectionError:", "OSError:")):
+    if reason in {"TimeoutError", "ConnectionError", "OSError"} or reason.startswith((
+        "TimeoutError:", "ConnectionError:", "OSError:",
+    )):
         return "TRANSPORT_FAILURE"
-    if reason.startswith("LeaseLost:"):
+    if reason == "LeaseLost" or reason.startswith("LeaseLost:"):
         return "LEASE_LOST"
+    if reason == "CancelledError" or reason.startswith("CancelledError:"):
+        return "WORKER_CANCELLED"
     if reason.startswith("IsolationUnavailable:"):
         return "ISOLATION_FAILURE"
     return "UNCLASSIFIED_FAILURE"
@@ -235,7 +240,14 @@ class LiveConsoleSource:
             rows = conn.execute(
                 """SELECT event_id,occurred_at,event_type,ticket_id,
                           payload->>'status' AS status,payload->>'verdict' AS verdict,
-                          payload->>'reason' AS reason
+                          payload->>'reason' AS reason,
+                          payload->>'opportunity_id' AS opportunity_id,
+                          payload->>'state' AS decision_state,
+                          payload->>'reason_code' AS decision_reason_code,
+                          payload->>'source_artifact_id' AS source_artifact_id,
+                          payload->>'source_event_id' AS source_event_id,
+                          payload->>'policy_version' AS decision_policy_version,
+                          payload->>'policy_sha256' AS decision_policy_sha256
                    FROM events WHERE engagement_id=%s AND event_id>%s
                    ORDER BY event_id LIMIT %s""",
                 (engagement_id, after, limit),
@@ -244,12 +256,39 @@ class LiveConsoleSource:
         for row in rows:
             kind = row["event_type"] if row["event_type"] in _EVENT_KINDS else "OTHER_EVENT"
             status = row["status"] or row["verdict"]
-            events.append({
+            item = {
                 "event_id": row["event_id"], "occurred_at": _iso(row["occurred_at"]),
                 "kind": kind, "ticket_id": row["ticket_id"],
                 "status": status if status in _EVENT_STATUS else None,
                 "reason_code": _reason_code(kind, row["reason"]),
-            })
+            }
+            if kind == "CONTROLLER_DECISION":
+                try:
+                    source_seq = int(row["source_event_id"])
+                except (TypeError, ValueError):
+                    source_seq = -1
+                if (isinstance(row["opportunity_id"], str)
+                        and _DIGEST.fullmatch(row["opportunity_id"])
+                        and row["decision_state"] in DECISION_STATES
+                        and row["decision_reason_code"] in DECISION_REASON_CODES
+                        and (row["source_artifact_id"] is None
+                             or _DIGEST.fullmatch(row["source_artifact_id"]))
+                        and source_seq >= 0
+                        and row["decision_policy_version"] == POLICY_IDENTITY_VERSION
+                        and isinstance(row["decision_policy_sha256"], str)
+                        and _DIGEST.fullmatch(row["decision_policy_sha256"])):
+                    item["decision"] = {
+                        "opportunity_id": row["opportunity_id"],
+                        "state": row["decision_state"],
+                        "reason_code": row["decision_reason_code"],
+                        "source_artifact_id": row["source_artifact_id"],
+                        "source_event_id": source_seq,
+                        "policy_version": row["decision_policy_version"],
+                        "policy_sha256": row["decision_policy_sha256"],
+                    }
+            elif kind == "CONTROLLER_DECISION_LIMIT":
+                item["reason_code"] = "DECISION_JOURNAL_LIMIT"
+            events.append(item)
         return {
             "source": "LIVE", "after": after,
             "next_seq": rows[-1]["event_id"] if rows else after,

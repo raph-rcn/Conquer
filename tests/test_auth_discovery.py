@@ -143,7 +143,7 @@ def test_duplicate_link_from_distinct_parents_keeps_distinct_provenance(tmp_path
     direct = StoredTicket.from_mission(replace(first, permitted_tools=("http",)))
     blocked = asyncio.run(worker.execute(Lease(direct, "local-lease", "local-owner", 1, 100, None)))
     assert blocked.verdict is WorkerVerdict.BLOCKED
-    assert "strict relay" in blocked.detail
+    assert blocked.detail == "Discovery admission blocked (DiscoveryBlocked)"
 
 
 def test_discovery_login_transport_timeout_is_incomplete_not_auth_denial(tmp_path: Path) -> None:
@@ -175,6 +175,41 @@ def test_discovery_login_transport_timeout_is_incomplete_not_auth_denial(tmp_pat
     assert result.verdict is WorkerVerdict.INCOMPLETE
     assert "TimeoutError" in result.detail
     assert not result.evidence_ids
+
+
+def test_discovery_does_not_persist_authentication_exception_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base = "http://127.0.0.1:8000"
+    policy = EngagementPolicy(
+        engagement_id="local-private-detail", allowed_origins=(base,),
+        allowed_personas=("owner",), allowed_actions=("authenticate", "read"),
+        allowed_ip_networks=("127.0.0.1/32",), allow_mutations=True,
+    )
+    plan = AuthPlan(base + "/session", base + "/identity",
+                    {"owner": "tenant-owner"}, lambda _persona: "unused-password")
+
+    class Store:
+        def ticket_ancestor_depth(self, _ticket_id: str) -> int:
+            return 0
+
+    worker = AuthenticatedLinkDiscoveryWorker(
+        policy, plan, ArtifactStore(tmp_path / "artifacts"), Store(),
+        executor_for_lease=lambda _lease: None,
+    )
+    secret = "https://user:password@target.invalid/?token=hidden"
+
+    def fail_authentication(*_args, **_kwargs):
+        raise BrokeredAuthenticationError(secret)
+
+    monkeypatch.setattr(BrokeredHttpAdapter, "authenticate", fail_authentication)
+    ticket = discovery_seed(policy, plan, "owner")
+    result = asyncio.run(worker.execute(Lease(
+        ticket, "private-detail-lease", "local-owner", 1, 100, None,
+    )))
+    assert result.verdict is WorkerVerdict.BLOCKED
+    assert result.detail == "Authentication blocked (BrokeredAuthenticationError)"
+    assert secret not in result.detail
 
 
 @contextmanager

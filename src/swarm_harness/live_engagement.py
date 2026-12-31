@@ -509,6 +509,9 @@ async def run_prepared_engagement(
             or worker.store is not store or worker.plan is not plan
             or worker.authority.policy != config.policy):
         raise IsolationUnavailable("Live run requires the exact isolated controller authority")
+    if (worker.authority.relay_journal is None
+            or worker.authority.proxy.digest_journal is not worker.authority.relay_journal):
+        raise IsolationUnavailable("Reviewed live run requires relay-byte attestation")
     if not isinstance(owner, str) or not 1 <= len(owner) <= 64:
         raise LiveConfigError("Run owner must be a bounded controller identity")
     PolicyEnforcer(config.policy).check_window()
@@ -546,6 +549,10 @@ async def run_prepared_engagement(
         ) if html_seeds else None)
     except (ValueError, PolicyBlocked, DiscoveryBlocked) as exc:
         raise IsolationUnavailable("HTML route registry cannot recover its durable sources") from exc
+    if controller is not None:
+        # A previous process may have died after committing WORKER_RESULT but
+        # before its post-commit callback admitted the next exact read.
+        await controller.reconcile()
 
     async def committed_result(lease: Lease, result: WorkerResult) -> None:
         if on_committed_result is not None:

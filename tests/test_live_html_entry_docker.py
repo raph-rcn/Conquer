@@ -120,6 +120,7 @@ def test_reviewed_live_entry_runs_html_rpc_and_recovers_routes(
                     config, store, artifacts, plan, review=review,
                     compose_file=ROOT / "compose.local-live.yaml",
                     project=project, pinned_image=pinned,
+                    relay_journal_key=b"local-test-relay-key".ljust(32, b"!"),
                 ) as runtime:
                     seed = config.html_seed_tickets(plan)[0]
                     assert runtime.worker.modes.mode_for(seed.id) == "html_resource_capture"

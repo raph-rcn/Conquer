@@ -17,6 +17,8 @@ from enum import Enum
 from typing import Awaitable, Callable, Protocol, Sequence
 
 from .contracts import Candidate
+from .persona_sessions import SessionError
+from .policy import PolicyBlocked
 
 
 class WorkerVerdict(str, Enum):
@@ -42,6 +44,33 @@ class RunState(str, Enum):
 
 class LeaseLost(RuntimeError):
     """The store no longer confirms ownership of an executing ticket."""
+
+
+def safe_failure_category(exc: BaseException) -> str:
+    """Persist a fixed category, never target-facing exception text or type names.
+
+    Network and parser exceptions can include a URL, header, response fragment,
+    or credential in their message. Dynamically defined class names are no
+    safer, so the durable event uses only controller-owned labels.
+    """
+
+    if isinstance(exc, LeaseLost):
+        return "LeaseLost"
+    if isinstance(exc, PolicyBlocked):
+        return "PolicyBlocked"
+    if isinstance(exc, SessionError):
+        return "SessionError"
+    if isinstance(exc, asyncio.CancelledError):
+        return "CancelledError"
+    if isinstance(exc, TimeoutError):
+        return "TimeoutError"
+    if isinstance(exc, ConnectionError):
+        return "ConnectionError"
+    if isinstance(exc, OSError):
+        return "OSError"
+    if isinstance(exc, ValueError):
+        return "ValueError"
+    return "WorkerException"
 
 
 class SchedulableTicket(Protocol):
@@ -458,7 +487,7 @@ class DynamicCoordinator:
             disposition = (
                 FailureDisposition.RETRY if retry else FailureDisposition.INCOMPLETE
             )
-            reason = f"{type(exc).__name__}: {exc}"
+            reason = safe_failure_category(exc)
             committed = await self.store.record_failure(lease, disposition, reason)
             if isinstance(exc, asyncio.CancelledError):
                 raise

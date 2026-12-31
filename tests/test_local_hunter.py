@@ -7,10 +7,53 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from swarm_harness.artifacts import ArtifactStore
+from swarm_harness.brokered_http import BrokeredAuthenticationError, BrokeredHttpAdapter
 from swarm_harness.contracts import EngagementPolicy, MissionTicket
 from swarm_harness.coordination import Lease, WorkerVerdict
 from swarm_harness.local_hunter import LocalAuthzHunter, LocalHunterConfig
 from swarm_harness.local_target import start_test_server
+
+
+def test_hunter_result_does_not_persist_exception_messages(tmp_path: Path, monkeypatch) -> None:
+    base = "http://127.0.0.1:8123"
+    policy = EngagementPolicy(
+        engagement_id="local-hunt-private-detail",
+        allowed_origins=(base,), allowed_personas=("bob",),
+        allowed_actions=("authenticate", "read"),
+        max_requests=2, allow_mutations=True,
+    )
+    mission = MissionTicket(
+        engagement_id=policy.engagement_id, target_url=base + "/api/projects/project-a/vulnerable",
+        persona="bob", hypothesis="Read controlled project", permitted_tools=("http_executor",),
+        permitted_actions=("authenticate", "read"), expected_evidence=("raw_http",),
+        success_criterion="Exact owner canary", stop_criterion="Any control disagreement",
+        request_budget=2,
+    )
+    hunter = LocalAuthzHunter(
+        policy, mission, ArtifactStore(tmp_path / "artifacts"),
+        LocalHunterConfig(base, "unused-password", "unused-canary"),
+    )
+    lease = Lease(SimpleNamespace(id=mission.ticket_id), "lease-1", "worker-1", 1, 10000000,
+                  mission.idempotency_key)
+    secret = "session-token=secret-value"
+
+    def fail_authentication(*args, **kwargs):
+        raise BrokeredAuthenticationError(secret)
+
+    monkeypatch.setattr(BrokeredHttpAdapter, "authenticate", fail_authentication)
+    incomplete = asyncio.run(hunter.execute(lease))
+    assert incomplete.verdict is WorkerVerdict.INCOMPLETE
+    assert incomplete.detail == "Hunter authentication incomplete (BrokeredAuthenticationError)"
+    assert secret not in incomplete.detail
+
+    def fail_validation(*args, **kwargs):
+        raise ValueError(secret)
+
+    monkeypatch.setattr(BrokeredHttpAdapter, "authenticate", fail_validation)
+    blocked = asyncio.run(hunter.execute(lease))
+    assert blocked.verdict is WorkerVerdict.BLOCKED
+    assert blocked.detail == "Hunter blocked (ValueError)"
+    assert secret not in blocked.detail
 
 
 def test_hunter_produces_evidence_linked_candidate_but_cannot_verify(tmp_path: Path) -> None:

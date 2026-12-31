@@ -51,7 +51,7 @@ function Evidence({ id }: { id: string }) {
   const ref = useRef<HTMLElement>(null)
   const [copied, setCopy] = useState(false)
   function nodeView(n: Node) {
-    return nodes.indexOf(n) < 2 ? 'Compare' : 'Record'
+    return nodes.indexOf(n) < 2 ? 'Compare' : 'Detail'
   }
   useEffect(() => {
     setView(nodeView(n))
@@ -72,7 +72,7 @@ function Evidence({ id }: { id: string }) {
           <div className="eyebrow">
             <code>IR-284</code>
             <span />
-            Statement delivery
+            Cross-tenant export
           </div>
           <h1>Evidence</h1>
         </div>
@@ -97,7 +97,7 @@ function Evidence({ id }: { id: string }) {
         </label>
         <aside className="sheet catalog">
           <div className="bar">
-            <h2>Records</h2>
+            <h2>Evidence</h2>
             <span className="counter">8</span>
           </div>
           {nodes.map((r) => {
@@ -138,31 +138,31 @@ function Evidence({ id }: { id: string }) {
                   await navigator.clipboard.writeText(n.id)
                   setCopy(true)
                 } catch {
-                  window.prompt('Copy record ID', n.id)
+                  window.prompt('Copy evidence ID', n.id)
                 }
               }}
             >
               {copied ? <Check size={15} /> : <Copy size={15} />}
-              {copied ? 'Copied' : 'Copy ID'}
+              {copied ? 'Copied' : 'Copy evidence ID'}
             </button>
           </div>
           <h2>{n.name}</h2>
           <p>{n.text}</p>
           <div className="bar recordBar">
             <div className="seg">
-              {['Record', 'Compare'].map((t) => (
+              {['Detail', 'Compare'].map((t) => (
                 <button key={t} aria-pressed={view === t} onClick={() => setView(t)}>
                   {t}
                 </button>
               ))}
             </div>
             <span className="muted">
-              <ShieldCheck size={15} /> Redacted archive
+              <ShieldCheck size={15} /> Secrets redacted
             </span>
           </div>
           {view === 'Compare' ? (
             <>
-              <h3>Registered owner and delivery destination</h3>
+              <h3>Object owner and requesting session</h3>
               <div className="exhibits">
                 <Fields n={nodes[0]} diff />
                 <Fields n={nodes[1]} diff />
@@ -170,9 +170,9 @@ function Evidence({ id }: { id: string }) {
               <p className="differenceNote">
                 <CircleAlert size={16} />{' '}
                 <span>
-                  Same statement, different workspaces.{' '}
+                  Same object, different workspaces.{' '}
                   <a className="link" href={href('Evidence', 'E-023')}>
-                    Check the inbox journal <ArrowRight size={14} />
+                    Check the access log <ArrowRight size={14} />
                   </a>
                 </span>
               </p>
@@ -182,8 +182,8 @@ function Evidence({ id }: { id: string }) {
           )}
           <div className="bar resultLine">
             <div>
-              <h3>Review decision</h3>
-              <p>Delivery confirmed. Opening and deletion are unknown.</p>
+              <h3>Verification decision</h3>
+              <p>Finding IR-284 is verified. Other routes remain untested.</p>
             </div>
             <Status state="Verified" />
           </div>
@@ -195,7 +195,7 @@ function Evidence({ id }: { id: string }) {
     </>
   )
 }
-const requirements = ['Primary record', 'Independent check', 'Decision', 'Follow-up']
+const requirements = ['Hunter evidence', 'Independent check', 'Verifier decision', 'Cleanup']
 const conditions = ['Present', 'Pending', 'Missing', 'N/A'] as const
 const icons = [CheckCircle2, Clock3, CircleHelp, CircleMinus]
 const ledger = cases.map((c) => ({
@@ -225,10 +225,10 @@ function Coverage({ id }: { id: string }) {
   const required = ledger.flatMap((r) => r.values).filter((v) => v !== 3)
   const state = cell ? ledger.find((r) => r.c === cell[0])!.values[cell[1]] : 0
   const explains = [
-    'This item is included in the review packet.',
-    'An outcome is still pending.',
+    'This check is included in the verification record.',
+    'A required step is still pending.',
     'The expected confirmation is absent.',
-    'No follow-up was required for this decision.',
+    'No cleanup was required for this case.',
   ]
   return (
     <>
@@ -236,9 +236,9 @@ function Coverage({ id }: { id: string }) {
         <div>
           <div className="eyebrow">
             <NotebookText size={14} />
-            Archive completeness
+            Evidence coverage
           </div>
-          <h1>Record coverage</h1>
+          <h1>Verification coverage</h1>
         </div>
         <button className="btn" disabled={!rows.length} onClick={exportRows}>
           <Download size={16} />
@@ -246,8 +246,8 @@ function Coverage({ id }: { id: string }) {
         </button>
       </div>
       <p className="lead">
-        {required.filter((v) => v === 0).length} of {required.length} required items are present across all
-        12 cases. Optional items are excluded.
+        {required.filter((v) => v === 0).length} of {required.length} required checks are present across all
+        12 findings. Optional steps are excluded.
       </p>
       <div className="bar ledgerTools">
         <label className="searchbox">
@@ -255,7 +255,7 @@ function Coverage({ id }: { id: string }) {
           <input
             aria-label="Search coverage"
             value={q}
-            placeholder="Case or reviewer"
+            placeholder="Finding or verifier"
             onChange={(e) => setQ(e.target.value)}
           />
         </label>
@@ -273,13 +273,13 @@ function Coverage({ id }: { id: string }) {
             Clear {id} <X size={14} />
           </a>
         )}
-        <span className="muted">{rows.length} of 12 cases</span>
+        <span className="muted">{rows.length} of 12 findings</span>
       </div>
       <section className="caseList ledger">
         <table>
           <thead>
             <tr>
-              <th>Case</th>
+              <th>Finding</th>
               {requirements.map((l) => (
                 <th key={l}>{l}</th>
               ))}
@@ -322,7 +322,7 @@ function Coverage({ id }: { id: string }) {
         )}
       </section>
       <p className="muted fineprint">
-        A recorded decision can be incomplete. Coverage measures included documents only.
+        A recorded decision can be incomplete. Coverage measures checks with evidence, not untested routes.
       </p>
       {cell && (
         <Modal close={() => pick(null)} title={requirements[cell[1]]}>
@@ -342,7 +342,7 @@ function Coverage({ id }: { id: string }) {
                   : href('Cases', cell[0].id)
               }
             >
-              View {cell[0] === cases[0] ? 'record' : 'case'}
+              View {cell[0] === cases[0] ? 'evidence' : 'finding'}
             </ButtonLink>
           </div>
         </Modal>
@@ -369,8 +369,8 @@ function Activity({ id, params }: { id: string; params: URLSearchParams }) {
   if (id && !item)
     return (
       <>
-        <h1>Entry unavailable</h1>
-        <Crumb to={href('Activity')} label="All entries" />
+        <h1>Event unavailable</h1>
+        <Crumb to={href('Activity')} label="All events" />
       </>
     )
   return (
@@ -381,14 +381,14 @@ function Activity({ id, params }: { id: string; params: URLSearchParams }) {
             <CalendarDays size={15} />
             {day} · UTC
           </div>
-          <h1>Record activity</h1>
+          <h1>Event activity</h1>
         </div>
         <button
           className="btn"
           disabled={!result.length}
           onClick={() =>
             csv('activity', [
-              ['ID', 'UTC', 'Source', 'Event'],
+              ['ID', 'UTC', 'Stream', 'Event'],
               ...result.map((a) => [a.id, a.time, a.source, a.title]),
             ])
           }
@@ -398,7 +398,7 @@ function Activity({ id, params }: { id: string; params: URLSearchParams }) {
         </button>
       </div>
       <p className="lead">
-        Index entries from 12:00 to 15:00 UTC. Case decisions have a separate{' '}
+        Durable events from 12:00 to 15:00 UTC. Verification decisions have a separate{' '}
         <a href={href('Cases')} className="link">
           register
         </a>
@@ -410,7 +410,7 @@ function Activity({ id, params }: { id: string; params: URLSearchParams }) {
           <input
             aria-label="Search entries"
             value={search}
-            placeholder="Record ID or event"
+            placeholder="Event ID or type"
             onChange={(e) => {
               query(e.target.value)
               if (id) change(type, from)
@@ -418,8 +418,8 @@ function Activity({ id, params }: { id: string; params: URLSearchParams }) {
           />
         </label>
         <label className="pick">
-          <select aria-label="Source" value={type} onChange={(e) => change(e.target.value, from)}>
-            <option value="">All sources</option>
+          <select aria-label="Stream" value={type} onChange={(e) => change(e.target.value, from)}>
+            <option value="">All streams</option>
             {series.map((s) => (
               <option key={s}>{s}</option>
             ))}
@@ -436,7 +436,7 @@ function Activity({ id, params }: { id: string; params: URLSearchParams }) {
           </select>
         </label>
         <span className="muted">
-          {result.length} of {activity.length} entries
+          {result.length} of {activity.length} events
         </span>
       </div>
       <div className="activityLayout">
@@ -485,19 +485,19 @@ function Activity({ id, params }: { id: string; params: URLSearchParams }) {
               <h2>{item.title}</h2>
               <dl>
                 <div>
-                  <dt>Entry</dt>
+                  <dt>Event</dt>
                   <dd>
                     <code>{item.id}</code>
                   </dd>
                 </div>
                 <div>
-                  <dt>Indexed</dt>
+                  <dt>Recorded</dt>
                   <dd>
                     <code>{item.time} UTC</code>
                   </dd>
                 </div>
                 <div>
-                  <dt>Collection</dt>
+                  <dt>Stream</dt>
                   <dd>{item.source}</dd>
                 </div>
               </dl>
@@ -508,7 +508,7 @@ function Activity({ id, params }: { id: string; params: URLSearchParams }) {
             </>
           ) : (
             <>
-              <h2>Index snapshot</h2>
+              <h2>Engagement snapshot</h2>
               <p>
                 {day} · {at}
               </p>
@@ -531,7 +531,7 @@ function Activity({ id, params }: { id: string; params: URLSearchParams }) {
                   </b>
                 </button>
               ))}
-              <p>Choose an entry to read its archived fields.</p>
+              <p>Choose an event to read its durable fields.</p>
             </>
           )}
         </div>
@@ -546,15 +546,14 @@ function Report() {
       <div className="pageHeading">
         <div>
           <div className="eyebrow">Demo data · {day}</div>
-          <h1>Incident report</h1>
+          <h1>Engagement report</h1>
         </div>
         <button className="btn primary" onClick={() => window.print()}>
           Print report
         </button>
       </div>
       <p className="lead">
-        Northstar Payments · {included.length} verified decisions from 12 cases. The archive closes at 15:00
-        UTC.
+        Northstar · {included.length} verified findings from 12 cases. The test window closes at 15:00 UTC.
       </p>
       {included.map((c) => (
         <article key={c.id}>
@@ -568,17 +567,17 @@ function Report() {
           <p>{c.summary}</p>
           <p>{c.note}</p>
           <a className="link" href={href('Cases', c.id)}>
-            Read decision <ArrowUpRight size={14} />
+            Read finding <ArrowUpRight size={14} />
           </a>
         </article>
       ))}
       <h2>Limitations</h2>
       <p>
-        Receipt D-882 has a recall entry. Deletion remains unconfirmed. Four candidates, two incomplete
-        cases and three rejected claims are excluded.
+        Two session findings remain incomplete and the logout cleanup has no deletion receipt. Four
+        candidates, two incomplete findings and three rejected claims are excluded.
       </p>
       <a href={href('Coverage')} className="link">
-        Review archive coverage <ArrowRight size={15} />
+        Review verification coverage <ArrowRight size={15} />
       </a>
     </div>
   )

@@ -34,18 +34,18 @@ function Plot() {
   return (
     <section className="plot">
       <div className="bar plotHeader">
-        <h2>Record activity</h2>
+        <h2>Swarm activity</h2>
         <a href={href('Activity')} className="link">
           View activity <ArrowUpRight size={15} />
         </a>
       </div>
       <div className="plotIntro">
         <strong>{sum}</strong>
-        <span>indexed records</span>
+        <span>durable events</span>
         <span className="separator" />
         12:00 – 15:00 UTC
       </div>
-      <div className="bars" role="group" aria-label="Indexed records in five minute intervals">
+      <div className="bars" role="group" aria-label="Durable events in five minute intervals">
         <div className="ticks">
           {[max, Math.floor((max * 2) / 3), Math.floor(max / 3), 0].map((n) => (
             <span key={n}>{n}</span>
@@ -59,7 +59,7 @@ function Plot() {
               d.start +
               ' UTC, ' +
               d.n +
-              ' records, ' +
+              ' events, ' +
               d.values.map((n, j) => n + ' ' + series[j]).join(', ')
             }
             className={'bin ' + (idx === i ? 'current' : '')}
@@ -91,12 +91,12 @@ function Plot() {
           className="annotation"
           style={{ left: 'clamp(61px,' + ((idx + 0.5) / bins.length) * 100 + '%,100% - 61px)' }}
         >
-          <code>{b.start}</code> · {value} {value === 1 ? 'record' : 'records'}
+          <code>{b.start}</code> · {value} {value === 1 ? 'event' : 'events'}
         </div>
       </div>
       {table && (
         <Modal close={() => showTable(false)} title="Five-minute intervals">
-          <p className="muted fineprint">All sources · Choose a start time to open its entries.</p>
+          <p className="muted fineprint">All streams · Choose a start time to open its events.</p>
           <table className="intervals">
             <thead>
               <tr>
@@ -147,7 +147,7 @@ function Summary() {
   return (
     <section className="summary">
       <div className="bar">
-        <h2>Case status</h2>
+        <h2>Finding status</h2>
         <span className="muted">{cases.length} total</span>
       </div>
       <div className="stripe" aria-hidden>
@@ -176,12 +176,12 @@ export function Overview() {
         <div>
           <div className="eyebrow">
             <Archive size={14} />
-            Incident review <span /> {day}
+            Engagement review <span /> {day}
           </div>
-          <h1>Northstar Payments</h1>
-          <p className="lead">One statement reached the wrong workspace. Two cases need more records.</p>
+          <h1>Northstar</h1>
+          <p className="lead">Bob read Alice’s private export. Two session checks still need independent confirmation.</p>
         </div>
-        <ButtonLink to={href('Investigation', 'E-026')}>Investigate delivery</ButtonLink>
+        <ButtonLink to={href('Investigation', 'E-026')}>Trace the proof</ButtonLink>
       </div>
       <div className="analytics">
         <Plot />
@@ -212,16 +212,16 @@ export function CaseTable({ preview = false, initial = '' }: { preview?: boolean
       { accessorKey: 'id', header: 'ID', cell: ({ row }) => <code>{row.original.id}</code> },
       {
         accessorKey: 'title',
-        header: 'Case',
+        header: 'Finding',
         cell: ({ row }) => <a href={href('Cases', row.original.id)}>{row.original.title}</a>,
       },
       {
         accessorKey: 'state',
-        header: 'Decision',
+        header: 'Status',
         cell: ({ row }) => <Status state={row.original.state} />,
       },
-      { accessorKey: 'area', header: 'Collection' },
-      { accessorKey: 'owner', header: 'Reviewer' },
+      { accessorKey: 'area', header: 'Class' },
+      { accessorKey: 'owner', header: 'Verifier' },
       { accessorKey: 'time', header: 'Time (UTC)', cell: ({ row }) => <code>{row.original.time}</code> },
       { id: 'open', header: '', cell: () => <ChevronRight size={16} /> },
     ],
@@ -239,10 +239,10 @@ export function CaseTable({ preview = false, initial = '' }: { preview?: boolean
     <section className="caseList">
       <div className="bar caseHead">
         <h2>
-          {preview ? 'Recent cases' : 'Case register'}
+          {preview ? 'Recent findings' : 'Finding register'}
           <span
             className="counter"
-            title={preview && data.length > 6 ? 'Showing 6 of ' + data.length + ' cases' : undefined}
+            title={preview && data.length > 6 ? 'Showing 6 of ' + data.length + ' findings' : undefined}
           >
             {preview && data.length > 6 && <span className="sr">Showing 6 of </span>}
             {data.length}
@@ -253,8 +253,8 @@ export function CaseTable({ preview = false, initial = '' }: { preview?: boolean
             <label className="searchbox">
               <Search size={16} />
               <input
-                aria-label="Filter cases"
-                placeholder="Search cases"
+                aria-label="Filter findings"
+                placeholder="Search findings"
                 value={search}
                 onChange={(e) => query(e.target.value)}
               />
@@ -262,8 +262,8 @@ export function CaseTable({ preview = false, initial = '' }: { preview?: boolean
           )}
           <label className="pick">
             <Filter size={14} />
-            <select aria-label="Filter decisions" value={filter} onChange={(e) => change(e.target.value)}>
-              <option value="">All decisions</option>
+            <select aria-label="Filter status" value={filter} onChange={(e) => change(e.target.value)}>
+              <option value="">All statuses</option>
               {states.map((s) => (
                 <option key={s}>{s}</option>
               ))}
@@ -271,7 +271,7 @@ export function CaseTable({ preview = false, initial = '' }: { preview?: boolean
           </label>
           {preview && (
             <a href={href('Cases', '', filter ? '?state=' + filter : '')} className="link">
-              All cases <ArrowRight size={15} />
+              All findings <ArrowRight size={15} />
             </a>
           )}
         </div>
@@ -343,9 +343,9 @@ function Proof() {
   return (
     <section className="proof">
       <div className="bar">
-        <h2>Delivery evidence</h2>
+        <h2>Protected effect evidence</h2>
         <a href={href('Evidence', 'E-022')} className="link">
-          Compare records <ArrowUpRight size={15} />
+          Compare exchanges <ArrowUpRight size={15} />
         </a>
       </div>
       <div className="comparison">
@@ -358,10 +358,10 @@ function Proof() {
               </span>
               <code>{n.id}</code>
             </div>
-            <span>{i === 0 ? 'Statement owner' : 'Delivered to'}</span>
+            <span>{i === 0 ? 'Owner workspace' : 'Requesting workspace'}</span>
             <strong>{n.fields.workspace}</strong>
             <code>
-              {n.fields.statement} · {n.time} UTC
+              {n.fields.object} · {n.time} UTC
             </code>
           </a>
         ))}
@@ -369,9 +369,9 @@ function Proof() {
       <p className="explain">
         <CircleCheck size={17} />
         <span>
-          The inbox journal confirms one arrival under receipt{' '}
+          The access log confirms one peer request on the export route{' '}
           <a className="link" href={href('Evidence', 'E-023')}>
-            D-882
+            E-023
           </a>
           .
         </span>
@@ -384,8 +384,8 @@ export function Dossier({ id }: { id: string }) {
   if (!c)
     return (
       <>
-        <h1>Case unavailable</h1>
-        <Crumb to={href('Cases')} label="All cases" />
+        <h1>Finding unavailable</h1>
+        <Crumb to={href('Cases')} label="All findings" />
       </>
     )
   const first = c === cases[0]
@@ -408,13 +408,13 @@ export function Dossier({ id }: { id: string }) {
             <Proof />
           ) : (
             <section className="proof">
-              <h2>Review record</h2>
+              <h2>Verification record</h2>
               <p>{c.note}</p>
               <pre>
                 {[
                   'case       ' + c.id,
                   'record     ' + c.record,
-                  'reviewer   ' + c.owner,
+                  'verifier   ' + c.owner,
                   'decision   ' + c.state,
                   'time       ' + c.time + ' UTC',
                 ].join('\n')}
@@ -423,7 +423,7 @@ export function Dossier({ id }: { id: string }) {
           )}
           {first && (
             <>
-              <h2>What the reviewer checked</h2>
+              <h2>What the verifier checked</h2>
               {nodes.slice(3, 5).map((n) => (
                 <a key={n.id} className="checkRow" href={href('Evidence', n.id)}>
                   <CircleCheck size={17} />
@@ -435,50 +435,50 @@ export function Dossier({ id }: { id: string }) {
                   <ChevronRight size={15} />
                 </a>
               ))}
-              <h2>Response and cleanup</h2>
+              <h2>Remediation and cleanup</h2>
               <p>
-                Confirm the workspace before releasing a statement. The care team recorded a recall at 14:46
-                UTC. Deletion remains unconfirmed.
+                Enforce an owner check in the export handler. The remediation ticket was queued at 14:46 UTC.
+                This read finding created no persistent state.
               </p>
             </>
           )}
-          <h2>Report decision</h2>
+          <h2>Report gate</h2>
           <p>
             {c.state === 'Verified'
               ? 'Included in the report. The conclusion applies only to ' + c.record + '.'
               : c.state === 'Rejected'
-                ? 'Excluded. The reviewed records contradict the claim.'
+                ? 'Excluded. The verification controls did not support the claim.'
                 : c.state === 'Incomplete'
                   ? 'Excluded. A required confirmation is missing.'
-                  : 'Excluded until a reviewer records a decision.'}
+                  : 'Excluded until the independent verifier records a decision.'}
           </p>
         </article>
         <aside className="marginNote">
-          <h2>Case details</h2>
+          <h2>Finding details</h2>
           <dl>
             {[
-              ['Reviewer', c.owner],
-              ['Collection', c.area],
-              ['Record', c.record],
+              ['Verifier', c.owner],
+              ['Class', c.area],
+              ['Evidence', c.record],
               ['Report', c.state === 'Verified' ? 'Included' : 'Excluded'],
             ].map(([l, v]) => (
               <div key={l}>
                 <dt>{l}</dt>
-                <dd>{l === 'Record' ? <code>{v}</code> : v}</dd>
+                <dd>{l === 'Evidence' ? <code>{v}</code> : v}</dd>
               </div>
             ))}
           </dl>
           {first && (
             <>
               <ButtonLink to={href('Investigation', 'E-026', '?view=map')} sub>
-                View record map
+                View evidence map
               </ButtonLink>
               <h3>Decision history</h3>
               <div className="history">
                 {[nodes[3], nodes[5], nodes[6], nodes[7]].map((n, i) => (
                   <a key={n.id} href={href('Evidence', n.id)}>
                     <code>{n.time}</code>
-                    {['Candidate recorded', 'Delivery verified', 'Recall logged', 'Scope noted'][i]}
+                    {['Candidate recorded', 'Effect verified', 'Remediation queued', 'Scope noted'][i]}
                   </a>
                 ))}
               </div>

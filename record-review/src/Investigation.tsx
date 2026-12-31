@@ -40,7 +40,7 @@ export function Investigation({ id, params }: { id: string; params: URLSearchPar
   if (id && !edge && !nodes.some((n) => n.id === id))
     return (
       <>
-        <h1>Record unavailable</h1>
+        <h1>Evidence unavailable</h1>
         <ButtonLink to={href('Investigation')}>Return to map</ButtonLink>
       </>
     )
@@ -70,9 +70,9 @@ export function Investigation({ id, params }: { id: string; params: URLSearchPar
     )
   }
   const map = (
-    <div className="mapscroll" tabIndex={0} role="region" aria-label="Record relationship diagram">
+    <div className="mapscroll" tabIndex={0} role="region" aria-label="Evidence relationship diagram">
       <div className="map" style={{ width: zoom * 100 + '%', height: zoom * 100 + '%' }}>
-        {['Sources', 'Checks', 'Decision', 'Follow-up'].map((l, i) => (
+        {['Evidence', 'Controls', 'Decision', 'Follow-up'].map((l, i) => (
           <div className="mapLabel" key={l} style={{ left: [13, 38, 63, 87][i] + '%' }}>
             {l}
           </div>
@@ -189,12 +189,12 @@ export function Investigation({ id, params }: { id: string; params: URLSearchPar
       <div className="pageHeading">
         <div>
           <div className="eyebrow">
-            <code>IR-284</code> <span /> Statement delivery
+            <code>IR-284</code> <span /> Cross-tenant export
           </div>
-          <h1>Record investigation</h1>
+          <h1>Finding investigation</h1>
         </div>
         <ButtonLink to={href('Cases', 'IR-284')} sub>
-          Open case
+          Open finding
         </ButtonLink>
       </div>
       <div className="workspace">
@@ -214,9 +214,9 @@ export function Investigation({ id, params }: { id: string; params: URLSearchPar
               <label className="searchbox">
                 <Search size={16} />
                 <input
-                  aria-label="Find records"
+                  aria-label="Find evidence"
                   value={q}
-                  placeholder="Find records"
+                  placeholder="Find evidence"
                   onChange={(e) => setQ(e.target.value)}
                 />
               </label>
@@ -235,7 +235,7 @@ export function Investigation({ id, params }: { id: string; params: URLSearchPar
           {shown.length === 0 ? <Empty clear={reset} /> : list ? rows : map}
           <div className="bar mapFoot">
             <span>
-              {shown.length} of 8 records · {edges.length} links
+              {shown.length} of 8 evidence items · {edges.length} links
             </span>
             {(focused || q) && (
               <button onClick={reset} className="link">
@@ -261,13 +261,13 @@ export function Investigation({ id, params }: { id: string; params: URLSearchPar
           className="inspector"
           ref={inspector}
           tabIndex={-1}
-          aria-label="Selected record"
+          aria-label="Selected evidence"
           aria-live="polite"
         >
           {!selectedVisible ? (
             <>
               <h2>Selection outside filter</h2>
-              <p>Select a visible record or clear the filters to see the previous selection.</p>
+              <p>Select visible evidence or clear the filters to see the previous selection.</p>
               <button className="btn" onClick={reset}>
                 Clear filters
               </button>
@@ -287,7 +287,7 @@ export function Investigation({ id, params }: { id: string; params: URLSearchPar
                   {[
                     ['Recorded', node.time + ' UTC'],
                     ['Recorded by', node.by],
-                    ['Case', 'IR-284'],
+                    ['Finding', 'IR-284'],
                   ].map(([l, v]) => (
                     <div key={l}>
                       <dt>{l}</dt>
@@ -296,7 +296,7 @@ export function Investigation({ id, params }: { id: string; params: URLSearchPar
                   ))}
                 </dl>
               )}
-              <h3>{edge ? 'Derived from two records' : 'Direct relationships'}</h3>
+              <h3>{edge ? 'Derived from two evidence items' : 'Direct relationships'}</h3>
               <div className="related">
                 {edge
                   ? [edge.a, edge.b].map((n, i) => (
@@ -309,7 +309,7 @@ export function Investigation({ id, params }: { id: string; params: URLSearchPar
                           {n.by} · <code>{n.time} UTC</code>
                         </div>
                         <a className="link" href={href('Evidence', n.id)}>
-                          Inspect record <ArrowUpRight size={15} />
+                          Inspect evidence <ArrowUpRight size={15} />
                         </a>
                       </div>
                     ))
@@ -327,7 +327,7 @@ export function Investigation({ id, params }: { id: string; params: URLSearchPar
         </aside>
       </div>
       <div className="bar trailHead">
-        <h2>Record history</h2>
+        <h2>Evidence history</h2>
         <span className="muted">18 Dec 2026 · UTC</span>
       </div>
       <div className="trail">

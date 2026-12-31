@@ -1,12 +1,12 @@
 PASS  Skip link, visible focus, keyboard search, Enter navigation and Escape dismissal
-PASS  Relationship to both sources, redacted difference, corroboration and map return
-PASS  Zoom, focus, empty filter, complete relationship list and source navigation
+PASS  Relationship to both evidence nodes, redacted difference, corroboration and map return
+PASS  Zoom, focus, empty filter, complete relationship list and evidence navigation
 PASS  Legend highlights a collection on hover and focus, and opens it with Enter
-PASS  Asset Graph, five collections, 12 endpoint labels, filtered list, selection and case deep link
-PASS  Chart table parity, 36 bins and 385 indexed entries
-PASS  Keyboard chart drill-down, 24 indexed entries and durable entry deep link
-PASS  Missing-record filter, item explanation and CSV with 12 cases
-PASS  Sorted rejected cases, decision exclusion, verified-only report, print visibility
+PASS  Asset Graph, five classes, 12 endpoint labels, filtered list, selection and finding deep link
+PASS  Chart table parity, 36 bins and 385 durable events
+PASS  Keyboard chart drill-down, 24 events and durable event deep link
+PASS  Incomplete-check filter, item explanation and CSV with 12 findings
+PASS  Sorted rejected findings, decision exclusion, verified-only report, print visibility
 PASS  Orchestration creation, deletion, parent links, list, history, keyboard timeline and replay
 PASS  Light and dark themes and compact table rows
 PASS  Phone Orchestration details and focus return

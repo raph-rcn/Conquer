@@ -31,7 +31,7 @@ const html =
   fs.readFileSync('checks/guide.css', 'utf8') +
   '</style></head><body><header><nav><strong>Conquer</strong>' +
   menu +
-  '<a href="conquer.html">Open Conquer ↗</a></nav></header><main><div class="hero"><small>DEMO DATA &nbsp; / &nbsp; Conquer</small><h1>Incident review</h1><p>Trace a decision from the recorded effect to the original receipt.</p><a href="conquer.html?theme=light#/investigation/E-026"><img src="captures/final/light-map-1280x800.png" alt="Conquer record map with delivery selected. Open the interactive prototype."></a></div>' +
+  '<a href="conquer.html">Open Conquer ↗</a></nav></header><main><div class="hero"><small>DEMO DATA &nbsp; / &nbsp; Conquer</small><h1>Finding review</h1><p>Trace a verified finding from the recorded effect to the original request and response.</p><a href="conquer.html?theme=light#/investigation/E-026"><img src="captures/final/light-map-1280x800.png" alt="Conquer evidence map with the verified export finding selected. Open the interactive prototype."></a></div>' +
   body +
   '</main></body></html>'
 fs.writeFileSync('Review.html', html)

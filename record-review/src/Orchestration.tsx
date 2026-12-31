@@ -29,31 +29,34 @@ import {
 } from 'lucide-react'
 import './orchestration.css'
 
-// An illustrated sequence for the fictional IR-284 archive. All times and changes are authored locally.
+// An illustrated sequence for the fictional IR-284 engagement. All times and changes are authored locally.
 const lead = {
-  title: 'Review lead',
-  job: 'Coordinates the case',
+  title: 'Swarm lead',
+  job: 'Owns the engagement loop',
   icon: Network,
-  detail: 'Brings the records, evidence checks and case notes together for the reviewer.',
+  detail:
+    'Admits tickets, enforces scope and budgets, and records every state change. Workers never own finding status.',
 }
 const groups = [
   {
-    title: 'Record intake',
-    job: 'Organizes source files',
+    title: 'Recon',
+    job: 'Maps the surface',
     icon: Folders,
-    detail: 'Groups the register, delivery receipt and journal entries by statement.',
+    detail: 'Context-isolated mapping workers index routes, JS chunks, sessions and observed workflows.',
   },
   {
-    title: 'Evidence review',
-    job: 'Verifies delivery',
+    title: 'Hypothesis testing',
+    job: 'Tests promising paths',
     icon: ScanSearch,
-    detail: 'Checks the statement owner against the destination on the delivery receipt.',
+    detail:
+      'Bounded tickets probe access control, tenant isolation, business logic, input and client behaviour.',
   },
   {
-    title: 'Case writing',
-    job: 'Prepares the dossier',
+    title: 'Verification',
+    job: 'Reproduces the effect',
     icon: NotebookPen,
-    detail: 'Builds a short case summary and connects each claim to its source.',
+    detail:
+      'A fresh verifier lease derives the check from the claim and only then marks a finding Verified.',
   },
 ]
 type Role = { title: string; job: string; icon: LucideIcon; detail: string }
@@ -61,59 +64,65 @@ type Assistant = Role & { slot: number }
 const helpers = {
   files: {
     slot: 0,
-    title: 'File indexer',
-    job: 'Catalogs documents',
+    title: 'Route mapper',
+    job: 'Indexes observed routes',
     icon: Files,
-    detail: 'Lists the three source documents in the case file and gives each a reference.',
+    detail:
+      'Maps endpoints from authenticated traffic; inferred routes stay separate from observed ones.',
   },
   dates: {
     slot: 1,
-    title: 'Date reader',
-    job: 'Aligns timestamps',
+    title: 'Session broker',
+    job: 'Acquires fresh logins',
     icon: CalendarClock,
-    detail: 'Places the register, dispatch and arrival times on a single UTC timeline.',
+    detail:
+      'Gives each persona a lease-bound session and checks identity before any request is sent.',
   },
   owner: {
     slot: 2,
-    title: 'Owner check',
-    job: 'Confirms ownership',
+    title: 'Tenant hunter',
+    job: 'Tests cross-tenant reads',
     icon: BookUser,
-    detail: 'Reads the owner register to confirm that statement ST-2048 belongs to Alder.',
+    detail:
+      'Replays an owner request under a peer session and preserves the exact response marker.',
   },
   receipt: {
     slot: 3,
-    title: 'Receipt matcher',
-    job: 'Pairs inbox entries',
+    title: 'Control check',
+    job: 'Reproduces the effect',
     icon: ReceiptText,
-    detail: 'Matches delivery receipt D-882 to the entry in Birch’s inbox journal.',
+    detail: 'Re-runs the claim with fresh sessions, wrong-object and unauthenticated controls.',
   },
   outline: {
     slot: 4,
-    title: 'Case outline',
+    title: 'Report outline',
     job: 'Structures the report',
     icon: ListTree,
-    detail: 'Separates confirmed delivery from the open questions about viewing and deletion.',
+    detail:
+      'Separates verified effects from candidates, incomplete checks and rejected claims.',
   },
   links: {
     slot: 5,
-    title: 'Source linker',
-    job: 'Cites the evidence',
+    title: 'Evidence linker',
+    job: 'Binds the proof',
     icon: Link2,
-    detail: 'Adds the source reference beside each statement in the case summary.',
+    detail:
+      'Attaches each claim to lease-bound request and response digests and its cleanup status.',
   },
   labels: {
     slot: 0,
-    title: 'Label review',
-    job: 'Checks file labels',
+    title: 'Scope guard',
+    job: 'Checks each request',
     icon: Tags,
-    detail: 'Compares the document labels with the reference list in the completed index.',
+    detail:
+      'Validates origin, path, method and budget before the relay forwards a request.',
   },
   copy: {
     slot: 4,
-    title: 'Copy review',
-    job: 'Checks the wording',
+    title: 'Claims check',
+    job: 'Challenges the summary',
     icon: FileCheck2,
-    detail: 'Checks that the summary describes delivery without implying that the statement was read.',
+    detail: 'Confirms the report states only the effect the independent verifier reproduced.',
   },
 } satisfies Record<string, Assistant>
 type Key = keyof typeof helpers
@@ -122,21 +131,21 @@ type Change = 'Created' | 'Finished' | 'Deleted' | 'Started'
 type Scene = { time: string; who: Key; action: Change; note: string }
 
 const scenes: Scene[] = [
-  { time: '14:39:10', who: 'files', action: 'Created', note: 'Record intake needs a document index.' },
-  { time: '14:39:16', who: 'dates', action: 'Created', note: 'The archive uses two time formats.' },
-  { time: '14:39:22', who: 'outline', action: 'Created', note: 'The case summary needs an outline.' },
-  { time: '14:39:29', who: 'owner', action: 'Created', note: 'The owner register is ready to read.' },
-  { time: '14:39:35', who: 'links', action: 'Created', note: 'Waiting for the receipt comparison.' },
-  { time: '14:39:41', who: 'files', action: 'Finished', note: 'Three documents are indexed.' },
-  { time: '14:39:49', who: 'receipt', action: 'Created', note: 'The inbox journal is ready to compare.' },
-  { time: '14:39:55', who: 'files', action: 'Deleted', note: 'Record intake kept the finished index.' },
-  { time: '14:40:03', who: 'labels', action: 'Created', note: 'The document index is ready for review.' },
-  { time: '14:40:12', who: 'owner', action: 'Finished', note: 'The register names Alder as the owner.' },
-  { time: '14:40:16', who: 'outline', action: 'Finished', note: 'The case outline is ready.' },
-  { time: '14:40:24', who: 'outline', action: 'Deleted', note: 'Case writing kept the finished outline.' },
-  { time: '14:40:30', who: 'copy', action: 'Created', note: 'The case summary is ready for editing.' },
-  { time: '14:40:36', who: 'receipt', action: 'Finished', note: 'One arrival matches receipt D-882.' },
-  { time: '14:40:44', who: 'links', action: 'Started', note: 'The receipt comparison is complete.' },
+  { time: '14:39:10', who: 'files', action: 'Created', note: 'The route mapper needs the authenticated capture set.' },
+  { time: '14:39:16', who: 'dates', action: 'Created', note: 'Two personas need separate fresh sessions.' },
+  { time: '14:39:22', who: 'outline', action: 'Created', note: 'The report needs a verified-only outline.' },
+  { time: '14:39:29', who: 'owner', action: 'Created', note: 'The export route is ready to test under a peer session.' },
+  { time: '14:39:35', who: 'links', action: 'Created', note: 'Waiting for the verifier decision.' },
+  { time: '14:39:41', who: 'files', action: 'Finished', note: 'Three export routes are indexed.' },
+  { time: '14:39:49', who: 'receipt', action: 'Created', note: 'The peer response is ready to compare.' },
+  { time: '14:39:55', who: 'files', action: 'Deleted', note: 'Recon kept the finished route index.' },
+  { time: '14:40:03', who: 'labels', action: 'Created', note: 'The route index is ready for a scope check.' },
+  { time: '14:40:12', who: 'owner', action: 'Finished', note: 'The peer response carries the owner marker.' },
+  { time: '14:40:16', who: 'outline', action: 'Finished', note: 'The report outline is ready.' },
+  { time: '14:40:24', who: 'outline', action: 'Deleted', note: 'Verification kept the finished outline.' },
+  { time: '14:40:30', who: 'copy', action: 'Created', note: 'The report is ready for a claims check.' },
+  { time: '14:40:36', who: 'receipt', action: 'Finished', note: 'Wrong-object and unauthenticated controls deny.' },
+  { time: '14:40:44', who: 'links', action: 'Started', note: 'The verifier decision is recorded.' },
 ]
 const firstFrame = 6
 const lastFrame = scenes.length - 1
@@ -209,7 +218,7 @@ export function Orchestration() {
         : Math.floor((role as Assistant).slot / 2)
   const branch = parentOf(selection)
   const parent = selection === lead ? null : groups.includes(selection) ? lead : groups[branch]
-  const level = selection === lead ? 'Coordinator' : parent === lead ? 'Agent' : 'Sub-agent'
+  const level = selection === lead ? 'Coordinator' : parent === lead ? 'Lane' : 'Worker'
   const Icon = selection.icon
 
   const slots: Array<Assistant | null> = Array(6).fill(null)
@@ -301,11 +310,11 @@ export function Orchestration() {
     )
   }
   const tree = (
-    <div className={'or-tree' + (list ? ' or-list' : '')} aria-label="Archive review team" role="group">
+    <div className={'or-tree' + (list ? ' or-list' : '')} aria-label="Engagement swarm" role="group">
       <div className="or-columns" aria-hidden="true">
-        <span>Coordinator</span>
-        <span>Agents</span>
-        <span>Sub-agents</span>
+        <span>Swarm lead</span>
+        <span>Lanes</span>
+        <span>Workers</span>
       </div>
       <div className="or-nodes">
         <div className="or-head">{tile(lead, 'root')}</div>
@@ -318,7 +327,7 @@ export function Orchestration() {
                 key={group.title}
                 className="or-branch"
                 role="group"
-                aria-label={group.title + ' and sub-agents'}
+                aria-label={group.title + ' and workers'}
               >
                 {tile(group, 'agent')}
                 <Wires
@@ -350,11 +359,11 @@ export function Orchestration() {
           <div className="eyebrow">
             <code>IR-284</code>
             <span />
-            Statement delivery
+            Cross-tenant export
           </div>
           <h1>Orchestration</h1>
         </div>
-        <div className="or-controls" role="group" aria-label="Demo playback">
+        <div className="or-controls" role="group" aria-label="Replay controls">
           <button
             className="btn"
             aria-label="Previous change"
@@ -417,7 +426,7 @@ export function Orchestration() {
                 ))}
               </div>
               <input
-                aria-label="Demo timeline"
+                aria-label="Run timeline"
                 type="range"
                 min={0}
                 max={lastFrame}
@@ -431,7 +440,7 @@ export function Orchestration() {
             </span>
           </div>
         </section>
-        <aside className="or-panel or-side" aria-label="Selected agent and team changes">
+        <aside className="or-panel or-side" aria-label="Selected agent and run changes">
           <div
             ref={details}
             tabIndex={-1}
@@ -467,9 +476,9 @@ export function Orchestration() {
                   <code>{born} UTC</code>
                 </dd>
               </div>
-              {level !== 'Sub-agent' && (
+              {level !== 'Worker' && (
                 <div>
-                  <dt>{parent ? 'Sub-agents' : 'Team size'}</dt>
+                  <dt>{parent ? 'Workers' : 'Swarm size'}</dt>
                   <dd>{parent ? children.length : roles.length}</dd>
                 </div>
               )}
@@ -491,15 +500,15 @@ export function Orchestration() {
               }}
             >
               <ArrowUp size={14} />
-              Back to team
+              Back to swarm
             </button>
           </div>
           <div className="or-history">
             <div className="bar">
-              <h2>Team changes</h2>
+              <h2>Run changes</h2>
               <span className="muted">UTC</span>
             </div>
-            <div className="or-feed" ref={history} role="group" aria-label="Review a change">
+            <div className="or-feed" ref={history} role="group" aria-label="Run changes">
               {entries
                 .map((event, i) => {
                   const helper = helpers[event.who],

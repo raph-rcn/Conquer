@@ -9,19 +9,19 @@
 .dark .ag-page {
   --berry: #f795ca;
 }
-.ag-page [data-area='Statements'] {
+.ag-page [data-area='Access Control'] {
   --tone: var(--brand);
 }
-.ag-page [data-area='Billing'] {
+.ag-page [data-area='Business Logic'] {
   --tone: var(--blue);
 }
-.ag-page [data-area='Notifications'] {
+.ag-page [data-area='Client-Side'] {
   --tone: var(--berry);
 }
-.ag-page [data-area='Retention'] {
+.ag-page [data-area='Session Security'] {
   --tone: var(--amber);
 }
-.ag-page [data-area='Payments'] {
+.ag-page [data-area='Input Handling'] {
   --tone: var(--green);
 }
 .ag-filters,

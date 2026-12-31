@@ -25,10 +25,10 @@ All 25 supplied URLs opened, including the two different Wiz graph images. Some 
 
 ### Documentation and vendor claims
 
-| Source | What was described | Judgment for incident records |
+| Source | What was described | Judgment for verification records |
 | --- | --- | --- |
 | [XBOW monitoring](https://docs.xbow.com/console/how-to/monitor-assessment/) | An interruption has a displayed reason. | Explain why a record is missing at the point of review. |
-| [XBOW results](https://docs.xbow.com/console/how-to/explore-and-fix-results/) | External work status is shown separately. | Keep delivery confirmation and recall disposition separate. |
+| [XBOW results](https://docs.xbow.com/console/how-to/explore-and-fix-results/) | External work status is shown separately. | Keep verification outcome and cleanup status separate. |
 | [Escape documentation](https://escape.tech/docs/ai-pentesting/proof-of-exploit/) | The summary and issue sections serve different reading levels. | Keep report text short and link the underlying record. |
 | [PentAGI flow docs](https://pentagi.com/docs/features/flows/) | Different editions organize views as panels or tabs. | Use one record selection across layouts. |
 | [PentAGI graph docs](https://pentagi.com/docs/features/knowledge-graph/) | Selecting a node exposes its properties and connections. The graph interpretation warrants checking. | Give a relationship explicit provenance and its own list entry. |
@@ -60,7 +60,7 @@ All five supplied references opened. Six images were inspected as local previews
 
 **Observed.** A bold error title and counts sit above a compact histogram and a wide, line-numbered detail pane. A narrow activity column runs down the right. Small sans-serif metadata contrasts with monospaced excerpts. Tight rows and thin dividers fit dense content on white. Blue dashed and green outlines correspond to external figure labels.
 
-**Judgment.** Keep first and last timestamps visible beside the selected record. The prominent editing controls would imply permissions a read-only reviewer lacks.
+**Judgment.** Keep first and last timestamps visible beside the selected record. The prominent editing controls would imply permissions a read-only verifier lacks.
 
 ### [Vercel Top Paths](https://assets.vercel.com/image/upload/contentful/image/e5382hct74si/6QnZNFlD5h2iq73MeLjXyx/aeb01f4f502bcb6ee26ae911ad09795b/Top_Paths_-_DARK.jpg)
 

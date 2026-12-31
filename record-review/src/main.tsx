@@ -65,9 +65,9 @@ function Mark() {
 }
 function route() {
   const [path, query] = location.hash.slice(2).split('?')
-  const [slug, id = ''] = path.split('/')
+  const [slug, rawId = ''] = path.split('/')
   const page = pages.find((p) => pageSlug(p) === slug) ?? 'Overview'
-  return { page, id, params: new URLSearchParams(query) }
+  return { page, id: decodeURIComponent(rawId), params: new URLSearchParams(query) }
 }
 function QuickSearch() {
   const [q, setQ] = useState('')
@@ -107,7 +107,7 @@ function QuickSearch() {
             <ArrowUpRight size={15} />
           </a>
         ))}
-        {!result.length && <p>No case, page or record matches that search.</p>}
+        {!result.length && <p>No finding, page or evidence matches that search.</p>}
       </div>
     </>
   )
@@ -124,7 +124,7 @@ function App() {
     localStorage.setItem(preferencePrefix + 'theme', useDark ? 'dark' : 'light')
     setDark(useDark)
   }
-  const title = page === 'Cases' && id ? 'Case detail' : page
+  const title = page === 'Cases' && id ? 'Finding detail' : page
   useEffect(() => {
     const navigate = () => {
       const r = route()
@@ -155,13 +155,13 @@ function App() {
         <Mark />
         <span>{appName}</span>
       </a>
-      <nav aria-label="Archive pages">
+      <nav aria-label="Engagement pages">
         {pages.map((p, i) => {
           const Icon = icons[i]
           return (
             <div className="navgroup" key={p}>
               {(i === 0 || p === 'Evidence') && (
-                <div className="groupName">{i === 0 ? 'Workspace' : 'Review'}</div>
+                <div className="groupName">{i === 0 ? 'Engagement' : 'Review'}</div>
               )}
               <a
                 className="navitem"
@@ -181,11 +181,11 @@ function App() {
           <div className="groupName">Quick views</div>
           <a className="navitem" href={href('Cases', '', '?state=Incomplete')}>
             <CircleSlash />
-            Missing records
+            Incomplete findings
           </a>
           <a className="navitem" href={href('Cases', '', '?state=Verified')}>
             <BadgeCheck />
-            Verified cases
+            Verified findings
           </a>
         </div>
       </nav>
@@ -203,7 +203,7 @@ function App() {
           <div className="initials">MC</div>
           <div>
             <strong>Maya Chen</strong>
-            <small>Incident reviewer</small>
+            <small>Verification lead</small>
           </div>
         </div>
       </div>
@@ -224,7 +224,7 @@ function App() {
       ) : (
         <>
           <h1>Cases</h1>
-          <p className="lead">Review decisions from the {day} archive.</p>
+          <p className="lead">Verification decisions from the {day} engagement.</p>
           <CaseTable key={params.toString()} initial={params.get('state') || ''} />
         </>
       )
@@ -273,7 +273,7 @@ function App() {
           <div className="crumbs">
             <a href={href('Overview')}>
               <FolderClosed size={16} />
-              Northstar Payments
+              Northstar
             </a>
             <ChevronRight size={14} />
             <strong>{title}</strong>
@@ -305,7 +305,7 @@ function App() {
         <footer>
           <span>
             <Archive size={14} />
-            Read-only snapshot
+            Read-only engagement archive
           </span>
           <span>
             <CalendarDays size={14} />

@@ -48,6 +48,10 @@ Run the local controlled-file pipeline with `swarm-harness file-local --database
 
 Run the fixed loopback browser proof with `swarm-harness client-local --database-url ...` (headless Chrome required). It persists the stored-XSS hunter, independent verifier, controls, cleanup read-back and encrypted evidence. `--protected-control` records a negative; `--verifier-denial-control` rejects a candidate after the renderer is protected. Its browser runs on the host without an enforceable network boundary, so this command is limited to the disposable target it starts itself.
 
+## Provider secrets
+
+Provider keys for CAPTCHA solving, anti-bot clearance, out-of-band callbacks and intelligence sources live in a gitignored `.env` at the repository root. `.env.example` documents the expected names. The current local slices are deterministic and do not call these providers; the keys are available for the active-testing integrations that still need to be wired.
+
 ## Current boundaries
 
 - PostgreSQL migrations store immutable engagement policies, typed tickets, events, leases, locks, request and model spend reservations, artifacts, observations, candidates and verification runs.

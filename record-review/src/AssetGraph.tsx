@@ -32,48 +32,48 @@ import './asset-graph.css'
 
 // Fictional labels for the offline archive. Navigation still uses the local record links.
 export const endpointLabels: Record<string, [string, LucideIcon]> = {
-  'ST-2048': ['/statements/monthly', FileText],
-  'ST-885': ['/statements/locale', BookOpenText],
-  'DN-504': ['/statements/dispatch', FileSignature],
-  'IN-771': ['/billing/preview', ReceiptText],
-  'FE-069': ['/billing/fees', CircleDollarSign],
-  'IN-516': ['/billing/invoices', ReceiptText],
-  'RF-308': ['/notices/refund', Mail],
-  'DL-418': ['/notices/delivery', MailCheck],
-  'RC-612': ['/payments/receipt', CreditCard],
-  'BL-743': ['/payments/balance', Wallet],
-  'AR-186': ['/archive/batches', FileClock],
-  'DR-289': ['/archive/drafts', FilePenLine],
+  'AC-284': ['/exports/:id', FileText],
+  'SN-283': ['/auth/refresh', BookOpenText],
+  'BL-282': ['/credits/claim', CircleDollarSign],
+  'IN-281': ['/search', ReceiptText],
+  'BL-280': ['/approvals/:id', FileSignature],
+  'SN-279': ['/auth/logout', FileClock],
+  'AC-278': ['/projects/:id', BookOpenText],
+  'CS-277': ['/widgets/config', Mail],
+  'CS-276': ['/messages', MailCheck],
+  'BL-275': ['/credits/redeem', Wallet],
+  'IN-274': ['/templates/preview', ReceiptText],
+  'AC-273': ['/admin/settings', FilePenLine],
 }
 const collections = [
-  { area: 'Statements', icon: BookOpenText },
-  { area: 'Billing', icon: ReceiptText },
-  { area: 'Retention', icon: Archive },
-  { area: 'Payments', icon: Landmark },
-  { area: 'Notifications', icon: Bell },
+  { area: 'Access Control', icon: BookOpenText },
+  { area: 'Business Logic', icon: ReceiptText },
+  { area: 'Session Security', icon: Archive },
+  { area: 'Input Handling', icon: Landmark },
+  { area: 'Client-Side', icon: Bell },
 ]
 // Centers in bubble diameters from the middle of the canvas (wide x/y, narrow x/y).
 // Stable positions keep the same clusters together when the search changes.
 const centers: Record<string, [number, number, number, number]> = {
-  'ST-2048': [-2.38, -1.02, -1.19, -2.46],
-  'ST-885': [-1.32, -1.28, -0.11, -2.65],
-  'DN-504': [-1.61, -0.24, -0.47, -1.62],
-  'IN-771': [1.43, -1.37, 0.64, 0.02],
-  'FE-069': [2.39, -0.87, 1.22, 0.92],
-  'IN-516': [1.44, -0.28, 0.14, 0.98],
-  'AR-186': [-2.37, 0.87, -1.13, -0.36],
-  'DR-289': [-1.38, 1.28, -1.22, 0.7],
-  'RC-612': [-0.15, -0.52, 1.2, -2.36],
-  'BL-743': [0.15, 0.52, 1.08, -1.28],
-  'RF-308': [1.38, 1.28, -0.53, 2.25],
-  'DL-418': [2.37, 0.87, 0.53, 2.53],
+  'AC-284': [-2.38, -1.02, -1.19, -2.46],
+  'AC-278': [-1.32, -1.28, -0.11, -2.65],
+  'AC-273': [-1.61, -0.24, -0.47, -1.62],
+  'IN-281': [1.43, -1.37, 0.64, 0.02],
+  'BL-275': [2.39, -0.87, 1.22, 0.92],
+  'IN-274': [1.44, -0.28, 0.14, 0.98],
+  'SN-283': [-2.37, 0.87, -1.13, -0.36],
+  'SN-279': [-1.38, 1.28, -1.22, 0.7],
+  'BL-280': [-0.15, -0.52, 1.2, -2.36],
+  'BL-282': [0.15, 0.52, 1.08, -1.28],
+  'CS-277': [1.38, 1.28, -0.53, 2.25],
+  'CS-276': [2.37, 0.87, 0.53, 2.53],
 }
 
 const archive = collections.map((group) => {
   const items = cases.filter((c) => c.area === group.area)
   return { ...group, items, total: items.length }
 })
-const tally = (n: number, noun: string) => n + ' ' + noun + (n === 1 ? '' : 's')
+const tally = (n: number, one: string, many = one + 's') => n + ' ' + (n === 1 ? one : many)
 const link = (id: string) => href('Asset Graph', id)
 export function AssetGraph({ id }: { id: string }) {
   const [list, setList] = useState(false)
@@ -124,7 +124,7 @@ export function AssetGraph({ id }: { id: string }) {
       <div
         className={single ? 'ag-plot ag-single' : 'ag-plot'}
         role="group"
-        aria-label="Archive endpoints grouped by path prefix"
+        aria-label="Observed endpoints grouped by path prefix"
       >
         {shown.map((g) => (
           <div
@@ -160,7 +160,7 @@ export function AssetGraph({ id }: { id: string }) {
           </div>
         ))}
       </div>
-      <div className="ag-legend" role="group" aria-label="Collection legend">
+      <div className="ag-legend" role="group" aria-label="Class legend">
         <strong>Legend</strong>
         {shown.map((g) => (
           <a
@@ -184,7 +184,7 @@ export function AssetGraph({ id }: { id: string }) {
     </>
   )
   const rows = (
-    <div className="ag-list" role="list" aria-label="Endpoints by collection">
+    <div className="ag-list" role="list" aria-label="Endpoints by class">
       {shown.map((g) => (
         <div key={g.area} data-area={g.area} role="listitem">
           <a
@@ -234,7 +234,7 @@ export function AssetGraph({ id }: { id: string }) {
               <ArrowUpRight size={13} />
             </a>
           ) : group ? (
-            'Collection'
+            'Class'
           ) : (
             'Archive'
           )}
@@ -244,7 +244,7 @@ export function AssetGraph({ id }: { id: string }) {
           {selected ? (
             <code>{endpointLabels[selected.record][0]}</code>
           ) : (
-            (group?.area ?? 'Northstar Payments')
+            (group?.area ?? 'Northstar')
           )}
         </h2>
         {selected ? (
@@ -255,18 +255,18 @@ export function AssetGraph({ id }: { id: string }) {
               ? tally(group.total, 'endpoint')
               : group.items.length + ' of ' + group.total + ' endpoints'}
             {' · '}
-            {tally(new Set(group.items.map((c) => c.owner)).size, 'reviewer')}
+            {tally(new Set(group.items.map((c) => c.owner)).size, 'verifier')}
           </p>
         ) : (
           <p>
-            {tally(matching.length, 'endpoint')} across {tally(shown.length, 'collection')}. Each demo
-            endpoint is linked to its review case.
+            {tally(matching.length, 'endpoint')} across {tally(shown.length, 'class', 'classes')}. Each observed
+            endpoint is linked to its verification finding.
           </p>
         )}
         {selected && (
           <dl>
             <div>
-              <dt>Linked case</dt>
+              <dt>Linked finding</dt>
               <dd>
                 <a className="link" href={href('Cases', selected.id)}>
                   <code>{selected.id}</code>
@@ -275,17 +275,17 @@ export function AssetGraph({ id }: { id: string }) {
               </dd>
             </div>
             <div>
-              <dt>Case status</dt>
+              <dt>Status</dt>
               <dd>
                 <Status state={selected.state} />
               </dd>
             </div>
             <div>
-              <dt>Reviewer</dt>
+              <dt>Verifier</dt>
               <dd>{selected.owner}</dd>
             </div>
             <div>
-              <dt>Review time</dt>
+              <dt>Recorded at</dt>
               <dd>
                 <code>{selected.time} UTC</code>
               </dd>
@@ -297,7 +297,7 @@ export function AssetGraph({ id }: { id: string }) {
         {group ? (
           <>
             <h3>{selected ? 'Also in ' + group.area : 'Endpoints in ' + group.area}</h3>
-            {related.length === 0 && <p>No other matches in this collection.</p>}
+            {related.length === 0 && <p>No other matches in this class.</p>}
             {related.map((c) => {
               const [name, Icon] = endpointLabels[c.record]
               return (
@@ -321,7 +321,7 @@ export function AssetGraph({ id }: { id: string }) {
           </>
         ) : (
           <>
-            <h3>Collections</h3>
+            <h3>Classes</h3>
             {shown.map((g) => (
               <a className="ag-relatedLink" key={g.area} data-area={g.area} href={link(g.area)}>
                 <g.icon size={17} />
@@ -334,14 +334,14 @@ export function AssetGraph({ id }: { id: string }) {
         )}
         <div className="ag-bottom">
           {selected ? (
-            <ButtonLink to={href('Cases', selected.id)}>Open case</ButtonLink>
+            <ButtonLink to={href('Cases', selected.id)}>Open finding</ButtonLink>
           ) : group ? (
             <a className="btn" href={link('archive')} onClick={reset}>
               <Boxes size={15} />
-              View archive
+              View all classes
             </a>
           ) : (
-            <ButtonLink to={href('Cases')}>View cases</ButtonLink>
+            <ButtonLink to={href('Cases')}>View findings</ButtonLink>
           )}
           <button className="link ag-back" onClick={jumpBack}>
             <ArrowUp size={14} />
@@ -358,7 +358,7 @@ export function AssetGraph({ id }: { id: string }) {
         <div>
           <div className="eyebrow">
             <FolderOpen size={14} />
-            Document archive <span />
+            Engagement surface <span />
             {day}
           </div>
           <h1>Asset Graph</h1>
@@ -384,11 +384,11 @@ export function AssetGraph({ id }: { id: string }) {
           <label className="pick">
             <ListFilter size={16} />
             <select
-              aria-label="Filter by collection"
+              aria-label="Filter by class"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
             >
-              <option value="">All collections</option>
+              <option value="">All classes</option>
               {archive.map((g) => (
                 <option key={g.area}>{g.area}</option>
               ))}
@@ -423,13 +423,13 @@ export function AssetGraph({ id }: { id: string }) {
                   href={link('archive')}
                   aria-current={root || undefined}
                   onClick={goToPanel}
-                  title="View collection summary"
+                  title="View class summary"
                 >
-                  {tally(shown.length, 'collection')}
+                  {tally(shown.length, 'class', 'classes')}
                   <ArrowUpRight size={13} />
                 </a>
               ) : (
-                <span>0 collections</span>
+                <span>0 classes</span>
               )}
             </div>
           </div>

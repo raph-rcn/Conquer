@@ -20,6 +20,16 @@
     ]
   },
   {
+    "theme": "light",
+    "width": 1440,
+    "view": "overview",
+    "widthExcess": 0,
+    "issues": [],
+    "incomplete": [
+      "target-size"
+    ]
+  },
+  {
     "theme": "dark",
     "width": 1440,
     "view": "overview",
@@ -31,16 +41,6 @@
   },
   {
     "theme": "light",
-    "width": 1440,
-    "view": "overview",
-    "widthExcess": 0,
-    "issues": [],
-    "incomplete": [
-      "target-size"
-    ]
-  },
-  {
-    "theme": "light",
     "width": 390,
     "view": "orchestration",
     "widthExcess": 0,
@@ -60,6 +60,16 @@
     ]
   },
   {
+    "theme": "dark",
+    "width": 1440,
+    "view": "orchestration",
+    "widthExcess": 0,
+    "issues": [],
+    "incomplete": [
+      "color-contrast"
+    ]
+  },
+  {
     "theme": "light",
     "width": 1440,
     "view": "orchestration",
@@ -70,17 +80,7 @@
     ]
   },
   {
-    "theme": "dark",
-    "width": 1440,
-    "view": "orchestration",
-    "widthExcess": 0,
-    "issues": [],
-    "incomplete": [
-      "color-contrast"
-    ]
-  },
-  {
-    "theme": "dark",
+    "theme": "light",
     "width": 390,
     "view": "asset-graph",
     "widthExcess": 0,
@@ -90,7 +90,7 @@
     ]
   },
   {
-    "theme": "light",
+    "theme": "dark",
     "width": 390,
     "view": "asset-graph",
     "widthExcess": 0,
@@ -120,7 +120,7 @@
     ]
   },
   {
-    "theme": "dark",
+    "theme": "light",
     "width": 390,
     "view": "investigation/E-026",
     "widthExcess": 0,
@@ -130,7 +130,7 @@
     ]
   },
   {
-    "theme": "light",
+    "theme": "dark",
     "width": 390,
     "view": "investigation/E-026",
     "widthExcess": 0,
@@ -153,6 +153,16 @@
     "theme": "dark",
     "width": 1440,
     "view": "investigation/E-026",
+    "widthExcess": 0,
+    "issues": [],
+    "incomplete": [
+      "color-contrast"
+    ]
+  },
+  {
+    "theme": "light",
+    "width": 390,
+    "view": "investigation/L-05",
     "widthExcess": 0,
     "issues": [],
     "incomplete": [
@@ -171,16 +181,6 @@
   },
   {
     "theme": "light",
-    "width": 390,
-    "view": "investigation/L-05",
-    "widthExcess": 0,
-    "issues": [],
-    "incomplete": [
-      "color-contrast"
-    ]
-  },
-  {
-    "theme": "light",
     "width": 1440,
     "view": "investigation/L-05",
     "widthExcess": 0,
@@ -200,7 +200,7 @@
     ]
   },
   {
-    "theme": "dark",
+    "theme": "light",
     "width": 390,
     "view": "investigation/E-022?view=list",
     "widthExcess": 0,
@@ -210,7 +210,7 @@
     ]
   },
   {
-    "theme": "light",
+    "theme": "dark",
     "width": 390,
     "view": "investigation/E-022?view=list",
     "widthExcess": 0,
@@ -240,7 +240,7 @@
     ]
   },
   {
-    "theme": "dark",
+    "theme": "light",
     "width": 390,
     "view": "cases/IR-284",
     "widthExcess": 0,
@@ -248,7 +248,7 @@
     "incomplete": []
   },
   {
-    "theme": "light",
+    "theme": "dark",
     "width": 390,
     "view": "cases/IR-284",
     "widthExcess": 0,
@@ -267,14 +267,6 @@
     "theme": "dark",
     "width": 1440,
     "view": "cases/IR-284",
-    "widthExcess": 0,
-    "issues": [],
-    "incomplete": []
-  },
-  {
-    "theme": "dark",
-    "width": 390,
-    "view": "cases/IR-281",
     "widthExcess": 0,
     "issues": [],
     "incomplete": []
@@ -289,7 +281,7 @@
   },
   {
     "theme": "dark",
-    "width": 1440,
+    "width": 390,
     "view": "cases/IR-281",
     "widthExcess": 0,
     "issues": [],
@@ -297,6 +289,14 @@
   },
   {
     "theme": "light",
+    "width": 1440,
+    "view": "cases/IR-281",
+    "widthExcess": 0,
+    "issues": [],
+    "incomplete": []
+  },
+  {
+    "theme": "dark",
     "width": 1440,
     "view": "cases/IR-281",
     "widthExcess": 0,
@@ -336,7 +336,7 @@
     "incomplete": []
   },
   {
-    "theme": "dark",
+    "theme": "light",
     "width": 390,
     "view": "coverage",
     "widthExcess": 0,
@@ -344,7 +344,7 @@
     "incomplete": []
   },
   {
-    "theme": "light",
+    "theme": "dark",
     "width": 390,
     "view": "coverage",
     "widthExcess": 0,
@@ -361,6 +361,14 @@
   },
   {
     "theme": "light",
+    "width": 390,
+    "view": "evidence/E-022",
+    "widthExcess": 0,
+    "issues": [],
+    "incomplete": []
+  },
+  {
+    "theme": "light",
     "width": 1440,
     "view": "coverage",
     "widthExcess": 0,
@@ -368,41 +376,9 @@
     "incomplete": []
   },
   {
-    "theme": "light",
-    "width": 390,
-    "view": "evidence/E-022",
-    "widthExcess": 0,
-    "issues": [],
-    "incomplete": []
-  },
-  {
     "theme": "dark",
     "width": 390,
     "view": "evidence/E-022",
-    "widthExcess": 0,
-    "issues": [],
-    "incomplete": []
-  },
-  {
-    "theme": "dark",
-    "width": 1440,
-    "view": "evidence/E-022",
-    "widthExcess": 0,
-    "issues": [],
-    "incomplete": []
-  },
-  {
-    "theme": "light",
-    "width": 1440,
-    "view": "evidence/E-022",
-    "widthExcess": 0,
-    "issues": [],
-    "incomplete": []
-  },
-  {
-    "theme": "dark",
-    "width": 390,
-    "view": "activity",
     "widthExcess": 0,
     "issues": [],
     "incomplete": []
@@ -418,7 +394,7 @@
   {
     "theme": "dark",
     "width": 1440,
-    "view": "activity",
+    "view": "evidence/E-022",
     "widthExcess": 0,
     "issues": [],
     "incomplete": []
@@ -426,6 +402,14 @@
   {
     "theme": "light",
     "width": 1440,
+    "view": "evidence/E-022",
+    "widthExcess": 0,
+    "issues": [],
+    "incomplete": []
+  },
+  {
+    "theme": "dark",
+    "width": 390,
     "view": "activity",
     "widthExcess": 0,
     "issues": [],
@@ -440,6 +424,22 @@
     "incomplete": []
   },
   {
+    "theme": "light",
+    "width": 1440,
+    "view": "activity",
+    "widthExcess": 0,
+    "issues": [],
+    "incomplete": []
+  },
+  {
+    "theme": "dark",
+    "width": 1440,
+    "view": "activity",
+    "widthExcess": 0,
+    "issues": [],
+    "incomplete": []
+  },
+  {
     "theme": "dark",
     "width": 390,
     "view": "report",
@@ -448,7 +448,7 @@
     "incomplete": []
   },
   {
-    "theme": "dark",
+    "theme": "light",
     "width": 1440,
     "view": "report",
     "widthExcess": 0,
@@ -456,7 +456,7 @@
     "incomplete": []
   },
   {
-    "theme": "light",
+    "theme": "dark",
     "width": 1440,
     "view": "report",
     "widthExcess": 0,

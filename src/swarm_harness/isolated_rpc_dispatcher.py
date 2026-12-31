@@ -39,7 +39,8 @@ def dispatch(envelope: bytes) -> dict:
             or not isinstance(mode, str)
             or mode not in {"authenticated_discovery", "observed_read",
                             "observed_read_verifier", "html_resource_capture",
-                            "anonymous_bootstrap"}
+                            "anonymous_bootstrap", "account_register",
+                            "account_verify", "account_identity"}
             or not isinstance(row["capability"], str)
             or not isinstance(digest, str) or _SHA256.fullmatch(digest) is None):
         raise WorkerRpcError("Lease envelope identity or mode is invalid")

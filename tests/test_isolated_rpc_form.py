@@ -20,8 +20,10 @@ from swarm_harness.contracts import EngagementPolicy, TicketStatus
 from swarm_harness.coordination import WorkerResult, WorkerVerdict
 from swarm_harness.egress_proxy import EgressLimits, start_egress_proxy
 from swarm_harness.form_target import FormCase, start_form_target
+from swarm_harness.html_discovery import html_seed
 from swarm_harness.isolated_form_contract import (
     IsolatedFormContractError, form_recipe_from_record, form_recipe_record,
+    require_form_html_mission,
 )
 import swarm_harness.isolated_rpc_dispatcher as dispatcher
 import swarm_harness.isolated_rpc_worker as rpc_worker
@@ -59,6 +61,110 @@ def test_form_recipe_wire_record_is_canonical_and_secret_free() -> None:
             form_recipe_from_record({**record, "csrf_secret": "should-not-cross-rpc"})
         with pytest.raises(IsolatedFormContractError, match="invalid"):
             form_recipe_from_record({**record, "username_field": "bad field"})
+
+
+def test_form_html_contract_rebuilds_exact_nonreplayable_read() -> None:
+    with start_form_target(FormCase.fresh(106, advertise_html=True)) as target:
+        access = target.access
+        policy = EngagementPolicy(
+            engagement_id=str(uuid4()), allowed_origins=(access.base_url,),
+            allowed_personas=("bob",), allowed_actions=("authenticate", "read"),
+            allowed_ip_networks=("127.0.0.1/32",),
+            max_requests=24, allow_mutations=True,
+        )
+        plan = AuthPlan(
+            access.login_url, access.identity_url, {"bob": access.peer_tenant},
+            lambda _persona: access.peer_password,
+            mode="cookie_form", form_recipe=access.recipe,
+        )
+        seed = html_seed(policy, plan, "bob", access.base_url + "/home")
+        options = dict(
+            login_url=access.login_url, identity_url=access.identity_url,
+            tenant=access.peer_tenant, password=access.peer_password,
+            recipe=access.recipe,
+        )
+        assert require_form_html_mission(policy, seed, **options) == plan
+        for bad in (
+            replace(seed, replay_safe=True),
+            replace(seed, max_attempts=2),
+            replace(seed, mission=replace(seed.mission, request_budget=9)),
+            replace(seed, mission=replace(seed.mission, request_allowlist=(
+                *seed.mission.request_allowlist, ("GET", access.base_url + "/other"),
+            ))),
+        ):
+            with pytest.raises(IsolatedFormContractError):
+                require_form_html_mission(policy, bad, **options)
+        with pytest.raises(IsolatedFormContractError):
+            require_form_html_mission(
+                policy, seed, **{**options, "recipe": replace(
+                    access.recipe, preflight_url=access.base_url + "/other",
+                )},
+            )
+        assert target.state.requests == []
+
+
+@pytest.mark.parametrize("corruption", ["route", "budget", "replay", "recipe"])
+def test_form_html_worker_rejects_changed_context_before_egress(
+    monkeypatch: pytest.MonkeyPatch, corruption: str,
+) -> None:
+    with start_form_target(FormCase.fresh(107, advertise_html=True)) as target:
+        access = target.access
+        policy = EngagementPolicy(
+            engagement_id=str(uuid4()), allowed_origins=(access.base_url,),
+            allowed_personas=("bob",), allowed_actions=("authenticate", "read"),
+            allowed_ip_networks=("127.0.0.1/32",),
+            max_requests=24, allow_mutations=True,
+        )
+        plan = AuthPlan(
+            access.login_url, access.identity_url, {"bob": access.peer_tenant},
+            lambda _persona: access.peer_password,
+            mode="cookie_form", form_recipe=access.recipe,
+        )
+        seed = html_seed(policy, plan, "bob", access.base_url + "/home")
+        context = {
+            "policy": policy.to_record(),
+            "ticket": {
+                "mission": seed.mission.to_record(), "max_cost_usd": "0",
+                "timeout_seconds": seed.timeout_seconds,
+                "max_attempts": seed.max_attempts, "replay_safe": seed.replay_safe,
+            },
+            "lease_id": "local-lease", "owner": "local-owner", "attempt": 1,
+            "remaining_seconds": 30.0, "mode": "html_resource_capture",
+            "auth": {
+                "persona": "bob", "tenant": access.peer_tenant,
+                "password": access.peer_password,
+                "login_url": access.login_url, "identity_url": access.identity_url,
+                "mode": "cookie_form", "form_recipe": asdict(access.recipe),
+            },
+            "descriptor": None,
+        }
+        if corruption == "route":
+            context["ticket"]["mission"]["request_allowlist"] += (
+                ("GET", access.base_url + "/other"),
+            )
+        elif corruption == "budget":
+            context["ticket"]["mission"]["request_budget"] = 9
+        elif corruption == "replay":
+            context["ticket"]["replay_safe"] = True
+        else:
+            context["auth"]["form_recipe"]["preflight_url"] = access.base_url + "/other"
+
+        class ContextOnlyClient:
+            def __init__(self, *_args: str) -> None:
+                pass
+
+            def call(self, operation: str, payload: dict | None = None) -> dict:
+                assert operation == "context" and payload is None
+                return context
+
+            def close(self) -> None:
+                pass
+
+        monkeypatch.setattr(rpc_worker, "LeaseRpcClient", ContextOnlyClient)
+        monkeypatch.setattr(rpc_worker, "_assert_worker_boundary", lambda *_args: None)
+        with pytest.raises(rpc_worker.WorkerRpcError, match="context is invalid"):
+            rpc_worker.execute_job(seed.mission.ticket_id, "local-lease", "A" * 43)
+        assert target.state.requests == []
 
 
 def test_dispatcher_executes_form_discovery_via_lease_rpc_and_strict_relay(

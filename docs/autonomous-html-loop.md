@@ -17,9 +17,13 @@ artifact before a resumed run. The reviewed live entry re-evaluates accepted
 captures before dispatch, covering a crash after a `WORKER_RESULT` commit but
 before its controller callback. The controller RPC also revalidates the exact
 source and canonical mission at every new lease. Isolated HTML capture accepts
-explicit Bearer JSON authentication; cookie-form HTML tickets fail closed in
-this mode. This loop discovers and validates routes only; it does not
-automatically test cross-persona access or independently verify protected effects.
+explicit Bearer JSON or cookie-form authentication. The form path is
+non-replayable and has a disposable Docker proof of CSRF rotation after 401;
+its combined reviewed-live path has passed a separate disposable Docker test
+alongside JSON discovery. This loop discovers and validates routes only; it
+does not automatically test cross-persona access or independently verify
+protected effects. The separate opt-in observed JSON read pilot supplies one
+fixed owner-only proof shape; form-cookie observed reads remain unsupported.
 
 `tests/test_controller_decision_journal.py` exercises a missed callback, a
 synthetic crash after a selected decision but before admission, restart

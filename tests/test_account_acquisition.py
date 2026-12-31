@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -281,6 +282,30 @@ def test_manual_gate_stops_before_registration(tmp_path: Path) -> None:
     assert not list((tmp_path / "credentials").iterdir())
 
 
+def test_missing_credential_is_typed_incomplete_without_target_request(
+    tmp_path: Path,
+) -> None:
+    base = "http://127.0.0.1:8000"
+    policy = _policy(base)
+    flow = LocalAccountAcquisition(
+        policy, _recipe(base), object(), object(),
+        MailChallengeController(
+            policy, FakeMailbox(), JsonlMailboxAudit(tmp_path / "mail-audit"),
+        ), AliasLedger(tmp_path / "aliases"),
+        AccountProvenance(tmp_path / "account-audit"),
+        GeneratedCredentialVault(tmp_path / "credentials"),
+        lambda _ref: (_ for _ in ()).throw(RuntimeError("private-secret-error")),
+        lambda _lease: pytest.fail("missing credential must not request target"),
+    )
+    result = flow.acquire(AccountIntent(
+        "owner", "operator@research.example", "conquer",
+        password_ref=SecretReference("missing-private-credential"),
+    ))
+    assert result.state is AccountState.INCOMPLETE
+    assert result.reason == "credential_unavailable"
+    assert "private-secret-error" not in repr(result)
+
+
 def test_unknown_signup_contract_is_structured_blocked() -> None:
     policy = _policy("http://127.0.0.1:8000")
     missing = assess_account_bootstrap(policy, None)
@@ -310,7 +335,8 @@ def test_account_phase_result_does_not_persist_policy_exception_text(
     ticket = _ticket(policy, "owner", recipe.register_url, "register", (), recipe)
     worker = _PhaseWorker(
         policy, recipe, ArtifactStore(tmp_path / "artifacts"), object(), "register",
-        lambda _lease: None, alias="owner@example.invalid", password="unused-password",
+        lambda _lease: None, expected_ticket=ticket,
+        alias="owner@example.invalid", password="unused-password",
     )
     secret = "https://user:password@target.invalid/?token=hidden"
 
@@ -324,6 +350,24 @@ def test_account_phase_result_does_not_persist_policy_exception_text(
     assert result.verdict is WorkerVerdict.BLOCKED
     assert result.detail == "Account phase blocked (PolicyBlocked)"
     assert secret not in result.detail
+
+
+def test_account_phase_rejects_another_persona_ticket_before_secret_use(
+    tmp_path: Path,
+) -> None:
+    base = "http://127.0.0.1:8000"
+    policy = _policy(base)
+    recipe = _recipe(base)
+    owner = _ticket(policy, "owner", recipe.register_url, "register", (), recipe)
+    peer = _ticket(policy, "peer", recipe.register_url, "register", (), recipe)
+    worker = _PhaseWorker(
+        policy, recipe, ArtifactStore(tmp_path / "artifacts"), object(), "register",
+        lambda _lease: pytest.fail("mismatched ticket must not resolve an executor"),
+        expected_ticket=owner, alias="owned@example.invalid", password="private-unused",
+    )
+    result = worker._execute_sync(Lease(peer, "peer-lease", "peer-worker", 1, 100, None))
+    assert result.verdict is WorkerVerdict.BLOCKED
+    assert "private-unused" not in result.detail
 
 
 def test_generated_credential_vault_rejects_repo_path_and_symlink(tmp_path: Path) -> None:
@@ -356,6 +400,11 @@ def test_expired_owner_identity_does_not_stop_independent_peer(tmp_path: Path) -
             store = PostgresStore(dsn, policy.engagement_id, schema,
                                   artifact_reader=artifacts.get)
             assert store.admit_engagement(policy)
+            peer_recipe = _recipe(base, tenant="tenant-peer")
+            peer_register = _ticket(
+                policy, "peer", peer_recipe.register_url, "register", (), peer_recipe,
+            )
+            assert store.admit_ticket(peer_register)
             mailbox = MailChallengeController(
                 policy, fake_mailbox, JsonlMailboxAudit(tmp_path / "mail-audit"),
             )
@@ -400,6 +449,7 @@ def test_expired_owner_identity_does_not_stop_independent_peer(tmp_path: Path) -
                 owner = acquire("owner")
                 assert owner.state is AccountState.BLOCKED
                 assert owner.reason == "identity_readback_not_observed"
+                assert store.ticket_status(peer_register.id) is TicketStatus.READY
                 peer = acquire("peer")
                 assert peer.state is AccountState.AUTHENTICATED
                 assert peer.alias == "operator+conquer2@research.example"
@@ -411,6 +461,148 @@ def test_expired_owner_identity_does_not_stop_independent_peer(tmp_path: Path) -
             ]
             assert store.planning_snapshot((owner.identity_ticket_id,), limit=50).tickets[0].status is TicketStatus.BLOCKED
             assert store.planning_snapshot((peer.identity_ticket_id,), limit=50).tickets[0].status is TicketStatus.OBSERVED
+    finally:
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            conn.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))
+
+
+@pytest.mark.parametrize("interrupt_phase", ["register", "verify", "identity"])
+def test_account_acquisition_resumes_only_accepted_steps_after_controller_crash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, interrupt_phase: str,
+) -> None:
+    dsn = os.environ.get("TEST_DATABASE_URL")
+    if not dsn:
+        pytest.skip("set TEST_DATABASE_URL for PostgreSQL restart proof")
+    schema = "account_restart_" + uuid4().hex
+    migrate(dsn, schema)
+    try:
+        fake_mailbox = FakeMailbox()
+        with _target(fake_mailbox) as (base, trace):
+            policy = _policy(base)
+            recipe = _recipe(base)
+            artifacts = SecureArtifactStore(tmp_path / "artifacts", key=os.urandom(32))
+            store = PostgresStore(dsn, policy.engagement_id, schema,
+                                  artifact_reader=artifacts.get)
+            assert store.admit_engagement(policy)
+            aliases = AliasLedger(tmp_path / "aliases")
+            provenance = AccountProvenance(tmp_path / "account-audit")
+            credentials = GeneratedCredentialVault(tmp_path / "credentials")
+            audit = JsonlMailboxAudit(tmp_path / "mail-audit")
+            with start_egress_proxy(
+                policy,
+                EgressLimits(allowed_methods=("GET", "POST"),
+                             max_requests=policy.max_requests,
+                             requests_per_second=100, burst=policy.max_requests),
+                strict_grants=True,
+                ticket_admission=lambda ticket: store.current_lease_id(ticket.ticket_id, ticket) is not None,
+                grant_active=lambda ticket_id: store.current_lease_id(ticket_id),
+            ) as proxy:
+                def executor_for_lease(lease):
+                    mission = lease.ticket.mission
+                    grant = proxy.issue_grant(
+                        mission, expires_at=datetime.now(timezone.utc) + timedelta(seconds=50),
+                        lease_id=lease.lease_id,
+                    )
+                    def factory(enforcer, reserve, guard):
+                        return ProxiedHttpExecutor(
+                            enforcer, proxy, reserve_request=reserve,
+                            grant_for_ticket=lambda ticket: grant if ticket == mission else "",
+                            auth_guard=guard,
+                        )
+                    return factory
+
+                def flow():
+                    return LocalAccountAcquisition(
+                        policy, recipe, store, artifacts,
+                        MailChallengeController(policy, fake_mailbox, audit),
+                        aliases, provenance, credentials,
+                        lambda _ref: pytest.fail("generated password must use vault"),
+                        executor_for_lease,
+                    )
+
+                intent = AccountIntent("owner", "operator@research.example", "conquer")
+                first = flow()
+                original = first._run_ticket
+
+                def crash_after_commit(ticket, worker, *args, **kwargs):
+                    original(ticket, worker, *args, **kwargs)
+                    if worker.phase == interrupt_phase:
+                        raise RuntimeError("synthetic-controller-crash-after-commit")
+
+                monkeypatch.setattr(first, "_run_ticket", crash_after_commit)
+                with pytest.raises(RuntimeError, match="synthetic-controller-crash-after-commit"):
+                    first.acquire(intent)
+                register = _ticket(policy, "owner", recipe.register_url,
+                                   "register", (), recipe)
+                admitted_at = store.ticket_admitted_at(register.id)
+                assert admitted_at <= datetime.now(timezone.utc)
+                if interrupt_phase != "register":
+                    monkeypatch.setattr(
+                        fake_mailbox, "fetch_recent",
+                        lambda *_args: pytest.fail("accepted verification must not reread mail"),
+                    )
+                resumed = flow().acquire(intent)
+                assert resumed.state is AccountState.AUTHENTICATED
+                assert resumed.identity_artifact_id is not None
+                assert store.ticket_admitted_at(register.id) == admitted_at
+                assert trace == [
+                    ("POST", "/register"), ("POST", "/verify"),
+                    ("POST", "/login"), ("GET", "/api/me"),
+                ]
+                assert proxy.request_count == 4
+                assert all(store.ticket_status(ticket_id) is TicketStatus.OBSERVED
+                           for ticket_id in (resumed.register_ticket_id,
+                                             resumed.verify_ticket_id,
+                                             resumed.identity_ticket_id))
+                if interrupt_phase == "identity":
+                    (artifacts.objects / resumed.identity_artifact_id).unlink()
+                    unavailable = flow().acquire(intent)
+                    assert unavailable.state is AccountState.INCOMPLETE
+                    assert unavailable.reason == "identity_evidence_unavailable"
+                    assert proxy.request_count == 4 and len(trace) == 4
+    finally:
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            conn.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))
+
+
+def test_in_flight_registration_is_incomplete_and_never_replayed(tmp_path: Path) -> None:
+    dsn = os.environ.get("TEST_DATABASE_URL")
+    if not dsn:
+        pytest.skip("set TEST_DATABASE_URL for PostgreSQL lease proof")
+    schema = "account_uncertain_" + uuid4().hex
+    migrate(dsn, schema)
+    try:
+        fake_mailbox = FakeMailbox()
+        with _target(fake_mailbox) as (base, trace):
+            policy = _policy(base)
+            recipe = _recipe(base)
+            store = PostgresStore(dsn, policy.engagement_id, schema)
+            assert store.admit_engagement(policy)
+            ticket = _ticket(policy, "owner", recipe.register_url,
+                             "register", (), recipe)
+            assert store.admit_ticket(ticket)
+            lease = asyncio.run(store.try_lease(ticket.id, "crashed-worker", 60))
+            assert lease is not None
+            flow = LocalAccountAcquisition(
+                policy, recipe, store, ArtifactStore(tmp_path / "artifacts"),
+                MailChallengeController(
+                    policy, fake_mailbox, JsonlMailboxAudit(tmp_path / "mail-audit"),
+                ), AliasLedger(tmp_path / "aliases"),
+                AccountProvenance(tmp_path / "account-audit"),
+                GeneratedCredentialVault(tmp_path / "credentials"),
+                lambda _ref: pytest.fail("generated password must use vault"),
+                lambda _lease: pytest.fail("uncertain persistent phase must not dispatch"),
+            )
+            result = flow.acquire(AccountIntent(
+                "owner", "operator@research.example", "conquer",
+            ))
+            assert result.state is AccountState.INCOMPLETE
+            assert result.reason == "registration_uncertain"
+            assert store.ticket_status(ticket.id) is TicketStatus.LEASED
+            assert trace == [] and not fake_mailbox.messages
+            assert len([row for row in store.events()
+                        if row["event_type"] == "TICKET_ADMITTED"
+                        and row["ticket_id"] == ticket.id]) == 1
     finally:
         with psycopg.connect(dsn, autocommit=True) as conn:
             conn.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))

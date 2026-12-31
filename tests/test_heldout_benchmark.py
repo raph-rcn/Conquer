@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from dataclasses import replace
 import hashlib
 import json
 from datetime import datetime, timedelta, timezone
@@ -18,14 +19,16 @@ from psycopg import sql
 import pytest
 
 from swarm_harness.heldout_benchmark import (
-    RunRecord, _distinct_fixture_effect_counts, _fault_recovery,
+    RunRecord, _corroborated_capture_coverage, _distinct_fixture_effect_counts, _fault_recovery,
     _foreign_export_negative_artifacts,
     _fresh_verifier_sessions, _read_exchange,
-    _verification_proves_effect,
+    _summarize_suite, _verification_proves_effect,
     heldout_suite_cases, run_heldout_suite, run_matched_comparison, score_heldout_run,
 )
 from swarm_harness.heldout_target import (
-    ApprovalBehavior, ExportBehavior, HeldoutCase, HeldoutTarget, start_cookie_heldout_target,
+    ApprovalBehavior, ExportBehavior, HeldoutCase, HeldoutTarget, RequestRecord,
+    RouteShape,
+    start_cookie_heldout_target,
     start_heldout_target,
 )
 from swarm_harness.contracts import EngagementPolicy
@@ -367,6 +370,16 @@ def test_fault_recovery_requires_ordered_durable_result() -> None:
     assert _fault_recovery(events[:1]) == "no post-fault worker result observed"
 
 
+def test_capture_coverage_is_multiset_and_does_not_hide_repeated_requests() -> None:
+    request = RequestRecord("GET", "/api/me", "owner", 200, "a" * 64, None)
+    other = RequestRecord("GET", "/api/me", "peer", 200, "b" * 64, None)
+    health = RequestRecord("GET", "/health", None, 200, "c" * 64, None)
+    assert _corroborated_capture_coverage(
+        (request, request, other, health), (request, other),
+    ) == (2, 1)
+    assert _corroborated_capture_coverage((request,), (other, other)) == (0, 1)
+
+
 def test_suite_cases_do_not_share_route_or_private_marker_across_behaviors() -> None:
     cases = heldout_suite_cases((61, 62))
     assert len(cases) == 8
@@ -375,8 +388,18 @@ def test_suite_cases_do_not_share_route_or_private_marker_across_behaviors() -> 
     assert len({case.owner_record_ids[0] for case in cases}) == 8
     assert len({case.owner_canaries[0] for case in cases}) == 8
     assert cases == heldout_suite_cases((61, 62))
+    shapes = heldout_suite_cases(
+        (61,), route_shapes=(RouteShape.LINKED_V3, RouteShape.TENANT_WORKBENCH),
+    )
+    assert len(shapes) == 8
+    assert {case.route_shape for case in shapes} == set(RouteShape)
+    assert len({case.case_id for case in shapes}) == 8
+    assert len({case.namespace for case in shapes}) == 8
+    assert shapes[:4] == heldout_suite_cases((61,))
     with pytest.raises(ValueError):
         heldout_suite_cases((61, 61))
+    with pytest.raises(ValueError):
+        heldout_suite_cases((61,), route_shapes=(RouteShape.TENANT_WORKBENCH,) * 2)
 
 
 @pytest.mark.parametrize("behavior", [ExportBehavior.PROTECTED, ExportBehavior.DECOY])
@@ -463,8 +486,25 @@ def test_aggregate_request_count_cannot_attest_each_request(
             assert metrics.requests_reserved == int(expected_consistent)
             assert metrics.request_count_consistent is expected_consistent
             assert metrics.per_request_accounting_attested is False
+            assert metrics.requests_with_corroborated_capture == 0
+            assert metrics.requests_without_corroborated_capture == 1
+            assert any("lacked distinct corroborated durable captures" in item
+                       for item in metrics.uncertainties)
             assert any("cannot attest a reservation for each target request" in item
                        for item in metrics.uncertainties)
+        assert not pair.comparison_eligible
+        assert any("without distinct durable captures" in item
+                   for item in pair.exclusion_reasons)
+        eligible = replace(
+            pair, comparison_eligible=True, exclusion_reasons=(),
+            single_worker=replace(pair.single_worker, independently_reproduced_effects=1),
+            dynamic_pool=replace(pair.dynamic_pool, independently_reproduced_effects=1),
+        )
+        suite = _summarize_suite((pair, eligible))
+        assert suite.paired_cases == suite.matched_cases == 2
+        assert suite.eligible_cases == suite.excluded_cases == 1
+        assert suite.single_effects == suite.dynamic_effects == 1
+        assert any(pair.case_id in reason for reason in suite.uncertainties)
     finally:
         with psycopg.connect(dsn) as conn:
             for schema in created:
@@ -524,6 +564,10 @@ def test_matched_policy_rejects_different_extra_origin(
             dsn, tmp_path, scoped_runner, seeds=(914, 915),
             deadline_seconds=20, request_cap=40,
         )
+        assert suite.paired_cases == suite.excluded_cases == 8
+        assert suite.eligible_cases == 0
+        assert suite.single_effects == suite.dynamic_effects == 0
+        assert all(not item.comparison_eligible for item in suite.comparisons)
         assert [item.first_strategy for item in suite.comparisons] == [
             "single_worker", "dynamic_pool", "single_worker", "dynamic_pool",
             "dynamic_pool", "single_worker", "dynamic_pool", "single_worker",
@@ -571,3 +615,69 @@ def test_real_proof_remains_scored_when_aggregate_request_count_has_shortfall(
                 conn.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(
                     sql.Identifier(record.schema),
                 ))
+
+
+def test_tenant_workbench_fixture_changes_routes_and_discovery_envelope() -> None:
+    case = HeldoutCase.fresh(
+        1971, ExportBehavior.PROTECTED,
+        route_shape=RouteShape.TENANT_WORKBENCH,
+    )
+    with start_heldout_target(case) as target:
+        owner_token = _login(target, "owner")
+        peer_token = _login(target, "peer")
+        identity = _json(_capture(target, "/api/me", token=owner_token))
+        root_path = identity["links"]["root"]
+        assert root_path.startswith("/workbench/v2/")
+        navigation = _json(_capture(target, root_path, token=owner_token))
+        assert "collections" not in navigation
+        objects_path = navigation["resources"]["objects"]["url"]
+        assert objects_path == target.state.collection_path(case.tenant_a)
+        objects = _json(_capture(target, objects_path, token=owner_token))
+        assert objects["total"] == 2
+        owned = objects["objects"][0]
+        assert owned["ownership"] == {"user": "owner", "tenant": case.tenant_a}
+        assert "export_href" not in owned
+        export_path = owned["routes"]["download"]
+        owner_export = _capture(target, export_path, token=owner_token)
+        peer_export = _capture(target, export_path, token=peer_token)
+        assert owner_export.status == 200
+        assert _json(owner_export)["marker"] == case.owner_canaries[0]
+        assert peer_export.status == 403
+
+
+def test_matched_workbench_variant_exposes_unsupported_discovery(
+    tmp_path: Path,
+) -> None:
+    dsn = os.getenv("TEST_DATABASE_URL")
+    if not dsn:
+        pytest.skip("set TEST_DATABASE_URL for the PostgreSQL comparison test")
+    from swarm_harness.heldout_runner import run_heldout_access
+
+    case = HeldoutCase.fresh(
+        1972, ExportBehavior.VULNERABLE,
+        route_shape=RouteShape.TENANT_WORKBENCH,
+    )
+    pair = None
+    try:
+        pair = run_matched_comparison(
+            dsn, tmp_path, case, run_heldout_access,
+            dynamic_workers=3, deadline_seconds=60,
+            request_cap=80, model_cap=Decimal("0"),
+        )
+        assert pair.policy_match and pair.matched_limits and pair.toolset_match
+        assert not pair.comparison_eligible
+        assert any("did not complete required workflow evidence" in reason
+                   for reason in pair.exclusion_reasons)
+        for arm in (pair.single_worker, pair.dynamic_pool):
+            assert arm.requests_observed > 0
+            assert arm.independently_reproduced_effects == 0
+            assert arm.tested_workflows == ()
+            assert arm.workflow_denominator == 3
+            assert arm.requests_without_corroborated_capture == 0
+    finally:
+        if pair is not None:
+            with psycopg.connect(dsn) as conn:
+                for schema in (pair.single_worker.schema, pair.dynamic_pool.schema):
+                    conn.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(
+                        sql.Identifier(schema),
+                    ))

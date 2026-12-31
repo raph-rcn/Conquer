@@ -143,7 +143,7 @@ def test_form_adapter_rejects_read_mode_before_image_or_context(
         DockerComposeBoundary, "verified_snapshot",
         lambda *_args, **_kwargs: pytest.fail("image work preceded form read-mode denial"),
     )
-    with pytest.raises(IsolationUnavailable, match="authenticated discovery only"):
+    with pytest.raises(IsolationUnavailable, match="discovery and HTML capture only"):
         asyncio.run(adapter.execute(lease))
     assert adapter.authority._sessions == {}
 

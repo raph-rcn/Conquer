@@ -8,6 +8,17 @@ The planner reloads accepted owner and peer captures, writes a synthetic summary
 
 The path remains a fixture demonstration: its mapping and child mission are tailored to the local draft/project app, its workers run in the host process, and the model sees only synthetic text. It is not a production SKIN.CLUB agent or a general autonomous pentest. The local wallet at `~/.conquer/routerhub-wallet.jsonl` has the first pilot's $0.00021120 settled charge seeded; use that same file for further paid local experiments to preserve the user's $3 aggregate cap.
 
+An accepted planner result now references a second, encrypted redacted
+decision artifact. It records the selected or deferred label, exact source and
+summary hashes, model ID, durable reservation key, charged amount, and
+controller-built child ticket ID. It omits free-form model text, prompts, raw
+responses, target URLs, credentials, and hidden reasoning. This artifact is
+produced under the planner lease; the later PostgreSQL result event is what
+actually admits a child. Invalid provider identity or a claimed charge above
+the planner ticket cap is rejected before that result. An uncertain paid call
+still stops the engagement for spend reconciliation, while a definite rejected
+output leaves the planner incomplete without admitting a child.
+
 ## Paid local observation, 31 December 2026
 
 One real RouterHub call through this execution path selected `test_cross_tenant_read` from the two controller-owned labels. The local planner admitted the exact derived ticket; the synthetic hunter captured a candidate; the separate verifier accepted one controlled effect and the report gate wrote a local report. PostgreSQL schema `routerhub_execution_c0f683d4eea94f49bb5532a1242a9e56` retains the audit: 27/60 requests reserved, one model reservation, $0.00017540 settled, zero model outstanding, one verification run, and one `VERIFIED` candidate. The shared local wallet now records $0.00038660 total charged across this run and the earlier pilot, leaving $2.99961340 of the $3 cap. This is a fixed synthetic target with a model choice; it is not evidence that the model can find a vulnerability on a new application.

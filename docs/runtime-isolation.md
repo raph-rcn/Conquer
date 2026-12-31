@@ -54,10 +54,11 @@ process. Chromium runs with `--no-sandbox` because this container proof relies
 on the Docker network boundary; that is not a substitute for a hardened
 browser sandbox. The worker can read its own disposable fixture password and
 the shared artifact key. The controller pre-reserves complete grant budgets,
-so unused requests remain charged. The browser proxy does not handle TLS;
-production browser work needs a mediated HTTPS design that prevents opaque
-CONNECT and validates origin and certificate. The controller and worker
-exchange files are a local test handoff, not a multi-host authenticated RPC
+so unused requests remain charged. The main browser fixture is HTTP-only.
+A separate disposable HTTPS fixture below terminates one exact Chromium
+CONNECT and validates two certificate boundaries; it is not wired into the
+reviewed production launcher. The controller and worker exchange files are
+a local test handoff, not a multi-host authenticated RPC
 protocol. The header-integrity check is limited to this local HTTP fixture;
 it does not establish production HTTPS browser fidelity. No live target,
 credential, or browser proof pipeline is exercised.
@@ -65,6 +66,46 @@ The relay currently rejects duplicate request field names and reconstructs
 upstream request headers from a mapping. The browser proxy therefore rejects
 duplicate request headers locally; this slice does not establish general
 duplicate-header fidelity.
+
+### Disposable HTTPS Chromium boundary
+
+`compose.https-browser-isolation.yaml` adds a local TLS target on port 8443
+and an independent, lease-bound HTTPS browser ticket. The worker's internal
+browser proxy admits only `CONNECT target:8443`, terminates TLS with a
+short-lived fixture certificate, and reconstructs only exact allowlisted
+`GET` URLs. It denies other CONNECT authorities, cleartext proxy requests,
+off-ticket subresources, and direct target sockets. No opaque tunnel reaches
+the relay. Chromium trusts the proxy fixture CA only while it is installed in
+the non-root worker's private tmpfs HOME/NSS database. Compose maps the
+disposable fixture owner's UID/GID into the worker so it can read its owner-only
+test mounts without root. The worker rejects UID zero or a different HOME
+before it reads the manifest. The test removes that CA before a fresh negative
+profile and requires failure before forwarding a GET.
+This follows [Chromium's Linux certificate-store guidance](https://chromium.googlesource.com/chromium/src/%2B/master/docs/linux/cert_management.md);
+`--user-data-dir` alone does not select the NSS shared database.
+The relay separately opens a pinned-IP TLS connection to the target using a
+controller-supplied CA and normal hostname validation. The existing relay
+test also confirms that an untrusted target certificate returns 502.
+
+Run the disposable Docker proof with:
+
+```sh
+PYTHONPATH=src .venv/bin/pytest -q tests/test_https_browser_isolation.py
+```
+
+The proof uses generated local certificates and no external target. The HTTPS
+worker and Chromium run non-root, but Chromium still uses `--no-sandbox` under
+the container's dropped capabilities and `no-new-privileges`. A direct
+Chromium launch without that flag under this exact Docker profile failed with
+`No usable sandbox`; this does not establish a native Chromium sandbox. The
+worker holds synthetic fixture credentials and a shared artifact key, and
+handles only a fixed GET page and script. The proxy certificate key is confined
+to this worker fixture, but the code does not establish a production certificate
+provisioning or hardened browser boundary. Browser DOM bytes are still a
+worker upload and are not matched to a relay digest journal in this fixture.
+General authenticated browser
+workflows, WebSockets, service workers, uploads, and production HTTPS
+mediation remain open.
 
 ## Fail-closed coordinator entry point
 

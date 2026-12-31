@@ -75,8 +75,9 @@ targets. A drained queue does not mean complete coverage.
 `allowed_followup_prefixes` (for example `/api/` and `/static/`). Each seed
 URL must be an exact, query-free, in-scope route;
 signed paths, exclusions, login and identity URLs are refused. Only the
-configured persona receives a seed. This mode requires Bearer JSON auth and
-enough ticket/request capacity for the seed and bounded follow-up. The local
+configured persona receives a seed. This mode accepts explicit Bearer JSON or
+form-cookie auth and reserves enough ticket/request capacity for the seed and
+bounded follow-up, including a form CSRF preflight when configured. The local
 runtime registers a distinct `html_resource_capture` RPC mode, then the live
 entry admits those seeds alongside authenticated JSON discovery. After each
 durable result **or failure**, the route controller reevaluates accepted raw
@@ -90,8 +91,25 @@ application's paths and exclusions. Advertised links and inferred JS
 routes remain untested until their own exact GET succeeds; none becomes a
 finding or coverage credit. See [autonomous HTML loop](autonomous-html-loop.md).
 
-Form-cookie login is supported only with an explicit `form_recipe`, without
-HTML route follow-up. General
-login discovery, SSO, MFA, refresh, browser state, independent live proof,
-and production relay/controller transport remain open. A configured model
-budget does not imply any model call in this entry path.
+`observed_json_read` is a separate, explicit opt-in for the fixed owner-only
+private-export JSON proof shape. The controller joins accepted owner and peer
+captures into bounded cross-persona read tickets, replays admissions after
+restart, and sends candidates to a separate isolated verifier. It requires a
+reviewed access-rule source, Bearer personas in distinct tenants, and an
+explicit unauthenticated policy persona for the falsifying GET control. This
+opt-in uses guarded ticket admission and a ten-request verifier allowance in
+its RPC request reservations. It does not guard other controller request
+paths. Unknown schemas and form-cookie observed reads remain unsupported. A
+pending proof makes the run `INCOMPLETE`; no candidate is treated as verified
+by the CLI.
+See [observed read pilot](live-observed-read.md).
+
+Form-cookie login requires an explicit `form_recipe`. A disposable digest-pinned
+Docker test exercises form-cookie HTML/JS follow-up, one 401 reacquisition, and
+route recovery after restart. A second disposable Docker test exercises that
+form seed through the combined reviewed live entry, alongside JSON discovery.
+The observed-read pilot has a separate local Docker after-drain restart proof
+from candidate to independent verification. General login discovery, SSO,
+MFA, background refresh, browser state, arbitrary proof shapes, and production
+relay/controller transport remain open. A configured model budget does not
+imply any model call in this entry path.

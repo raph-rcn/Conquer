@@ -24,6 +24,7 @@ from types import MappingProxyType
 from typing import Mapping
 
 from .auth_discovery import AuthPlan, ObservedProtectedObject
+from .account_acquisition import AccountRpcContext
 from .contracts import Candidate
 from .coordination import DynamicCoordinator, HelpRequest, Lease, RunSummary, WorkerResult, WorkerVerdict
 from .form_login import FormLoginRecipe
@@ -511,18 +512,27 @@ class RpcTicketModes:
     def __init__(self, discovery_seeds: tuple[str, ...],
                  read_descriptors: Mapping[str, ObservedProtectedObject] | None = None,
                  *, html_seed_ids: tuple[str, ...] = (),
-                 anonymous_seed_ids: tuple[str, ...] = ()) -> None:
-        if not discovery_seeds and not read_descriptors and not html_seed_ids and not anonymous_seed_ids:
+                 anonymous_seed_ids: tuple[str, ...] = (),
+                 account_seeds: Mapping[str, AccountRpcContext] | None = None) -> None:
+        if (not discovery_seeds and not read_descriptors and not html_seed_ids
+                and not anonymous_seed_ids and not account_seeds):
             raise IsolationUnavailable("At least one controller-owned handler mode is required")
-        all_seeds = (*discovery_seeds, *html_seed_ids, *anonymous_seed_ids)
+        all_seeds = (*discovery_seeds, *html_seed_ids, *anonymous_seed_ids,
+                     *(account_seeds or {}))
         if (any(not isinstance(item, str) or not item
                 for item in all_seeds)
                 or len(set(all_seeds)) != len(all_seeds)):
             raise IsolationUnavailable("Controller-owned seed modes must be distinct")
+        if any(type(context) is not AccountRpcContext
+               for context in (account_seeds or {}).values()):
+            raise IsolationUnavailable("Account modes require typed local contexts")
         self._lock = RLock()
         self._modes = {ticket_id: "authenticated_discovery" for ticket_id in discovery_seeds}
         self._modes.update({ticket_id: "html_resource_capture" for ticket_id in html_seed_ids})
         self._modes.update({ticket_id: "anonymous_bootstrap" for ticket_id in anonymous_seed_ids})
+        self._modes.update({ticket_id: "account_" + context.phase
+                            for ticket_id, context in (account_seeds or {}).items()})
+        self._account_contexts = dict(account_seeds or {})
         self._descriptors: dict[str, ObservedProtectedObject] = {}
         self._verifier_candidates: dict[str, ProofReadyCandidate] = {}
         self._html_sources: dict[str, HtmlSourceRef] = {}
@@ -592,6 +602,14 @@ class RpcTicketModes:
         if mode in {"observed_read", "observed_read_verifier"} and descriptor is None:
             raise IsolationUnavailable("Read ticket lacks a controller-owned descriptor")
         return descriptor
+
+    def account_context_for(self, ticket_id: str) -> AccountRpcContext | None:
+        mode = self.mode_for(ticket_id)
+        with self._lock:
+            context = self._account_contexts.get(ticket_id)
+        if mode.startswith("account_") and context is None:
+            raise IsolationUnavailable("Account ticket lacks its controller phase context")
+        return context
 
     def html_source_for(self, ticket_id: str) -> HtmlSourceRef | None:
         mode = self.mode_for(ticket_id)
@@ -751,10 +769,12 @@ class DockerComposeRpcLeaseWorker:
         except IsolationUnavailable:
             self.modes.recover_from_store(self.store)
             mode = self.modes.mode_for(lease.ticket.id)
-        if self.plan is not None and self.plan.mode == "cookie_form" and mode != "authenticated_discovery":
-            raise IsolationUnavailable("Form RPC adapter supports authenticated discovery only")
+        if (self.plan is not None and self.plan.mode == "cookie_form"
+                and mode not in {"authenticated_discovery", "html_resource_capture"}):
+            raise IsolationUnavailable("Form RPC adapter supports discovery and HTML capture only")
         descriptor = self.modes.descriptor_for(lease.ticket.id)
         html_source = self.modes.html_source_for(lease.ticket.id)
+        account_context = self.modes.account_context_for(lease.ticket.id)
         if self.store.current_lease_id(lease.ticket.id, mission) != lease.lease_id:
             raise IsolationUnavailable("Container launch requires the current canonical lease")
         _image, render = await asyncio.to_thread(
@@ -777,7 +797,13 @@ class DockerComposeRpcLeaseWorker:
                 tenant = self.plan.tenant_by_persona[persona]
             except (KeyError, ValueError) as exc:
                 raise IsolationUnavailable("Canonical persona has no controller-owned auth context") from exc
-            if mode == "observed_read_verifier":
+            if mode.startswith("account_"):
+                if account_context is None or account_context.recipe.expected_tenant != tenant:
+                    raise IsolationUnavailable("Account phase lacks matching controller tenant")
+                token = self.authority.register_account(
+                    lease, context=account_context, password=password,
+                )
+            elif mode == "observed_read_verifier":
                 if descriptor is None:
                     raise IsolationUnavailable("Verifier lacks a selected read descriptor")
                 token = self.authority.register_verifier(

@@ -218,11 +218,18 @@ class LocalPlanningWorker:
             )},
         )
         proposal = broker.plan(lease, summary, summary_digest)
+        decision_bytes = proposal.audit_bytes(summary_digest, summary.source_evidence_ids)
+        decision_digest = self.artifacts.put(decision_bytes)
+        self.store.record_artifact(
+            decision_digest, len(decision_bytes), "application/json",
+            str(self.artifacts.objects / decision_digest), True,
+            producer_lease=lease,
+        )
         children = (proposal.child_ticket,) if proposal.child_ticket is not None else ()
         return WorkerResult(
             self.mission.ticket_id,
             WorkerVerdict.PLANNED if children else WorkerVerdict.INCOMPLETE,
-            evidence_ids=proposal.evidence_ids, cost_usd=proposal.charged_usd,
+            evidence_ids=(summary_digest, decision_digest), cost_usd=proposal.charged_usd,
             detail=(f"Controller admitted proposal label: {proposal.proposed_action}"
                     if children else "Planner deferred; no bounded test was admitted"),
             new_tickets=children,

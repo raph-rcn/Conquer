@@ -37,6 +37,11 @@ class ApprovalBehavior(StrEnum):
     TRANSIENT = "TRANSIENT"
 
 
+class RouteShape(StrEnum):
+    LINKED_V3 = "LINKED_V3"
+    TENANT_WORKBENCH = "TENANT_WORKBENCH"
+
+
 @dataclass(frozen=True, slots=True)
 class TestAccount:
     username: str
@@ -70,14 +75,17 @@ class HeldoutCase:
     accounts: tuple[TestAccount, ...] = field(repr=False)
     export_behavior: ExportBehavior = ExportBehavior.VULNERABLE
     approval_behavior: ApprovalBehavior = ApprovalBehavior.PROTECTED
+    route_shape: RouteShape = RouteShape.LINKED_V3
 
     @classmethod
     def fresh(
         cls, seed: int, behavior: ExportBehavior = ExportBehavior.VULNERABLE,
         approval_behavior: ApprovalBehavior = ApprovalBehavior.PROTECTED,
+        route_shape: RouteShape = RouteShape.LINKED_V3,
     ) -> HeldoutCase:
-        if not isinstance(seed, int) or isinstance(seed, bool) or seed < 0:
-            raise ValueError("a nonnegative integer case seed is required")
+        if (not isinstance(seed, int) or isinstance(seed, bool) or seed < 0
+                or type(route_shape) is not RouteShape):
+            raise ValueError("a nonnegative integer seed and supported route shape are required")
         rng = random.Random(seed)
         def fragment(length: int = 12) -> str:
             return f"{rng.getrandbits(length * 4):0{length}x}"
@@ -88,7 +96,9 @@ class HeldoutCase:
             TestAccount("viewer", tenant_a, "viewer", "synthetic-viewer-" + fragment(24)),
         )
         return cls(
-            case_id="heldout-" + fragment(),
+            case_id="heldout-" + fragment() + (
+                "-workbench" if route_shape is RouteShape.TENANT_WORKBENCH else ""
+            ),
             namespace=fragment(),
             collection_name=rng.choice(("records", "entries", "files")),
             export_name=rng.choice(("export", "download", "bundle")),
@@ -100,6 +110,7 @@ class HeldoutCase:
             attacker_canary="controlled-peer-" + fragment(32),
             accounts=accounts, export_behavior=behavior,
             approval_behavior=approval_behavior,
+            route_shape=route_shape,
         )
 
 
@@ -195,9 +206,13 @@ class HeldoutState:
         return next((item for item in self.case.accounts if item.username == username), None)
 
     def root_path(self) -> str:
+        if self.case.route_shape is RouteShape.TENANT_WORKBENCH:
+            return f"/workbench/v2/{self.case.namespace}/index"
         return f"/api/v3/{self.case.namespace}/home"
 
     def collection_path(self, tenant: str) -> str:
+        if self.case.route_shape is RouteShape.TENANT_WORKBENCH:
+            return f"/workbench/v2/{self.case.namespace}/tenants/{tenant}/objects"
         return f"/api/v3/{self.case.namespace}/workspaces/{tenant}/{self.case.collection_name}"
 
     def record_path(self, record_id: str) -> str:
@@ -211,6 +226,8 @@ class HeldoutState:
         return self.record_path(record_id) + "/preview"
 
     def approval_queue_path(self) -> str:
+        if self.case.route_shape is RouteShape.TENANT_WORKBENCH:
+            return f"/workbench/v2/{self.case.namespace}/decisions"
         return f"/api/v3/{self.case.namespace}/approvals"
 
     def approval_path(self) -> str:
@@ -489,20 +506,41 @@ def _handler_type(state: HeldoutState) -> type[BaseHTTPRequestHandler]:
                 }, account.username)
                 return
             if path == state.root_path():
-                self._send(200, {
-                    "collections": [{"rel": "documents", "href": state.collection_path(account.tenant)}],
-                    "workflows": [{"rel": "approval", "href": state.approval_queue_path()}],
-                }, account.username)
+                if state.case.route_shape is RouteShape.TENANT_WORKBENCH:
+                    self._send(200, {
+                        "resources": {
+                            "objects": {"url": state.collection_path(account.tenant),
+                                        "tenant": account.tenant},
+                            "decisions": {"url": state.approval_queue_path()},
+                        },
+                    }, account.username)
+                else:
+                    self._send(200, {
+                        "collections": [{"rel": "documents", "href": state.collection_path(account.tenant)}],
+                        "workflows": [{"rel": "approval", "href": state.approval_queue_path()}],
+                    }, account.username)
                 return
             if path == state.collection_path(account.tenant):
                 ids = (
                     state.case.owner_record_ids if account.username == "owner" else
                     (state.case.attacker_record_id,) if account.username == "peer" else ()
                 )
-                self._send(200, [
+                records = [
                     {key: value for key, value in state.record(record_id).items() if key != "private_value"}
                     for record_id in ids
-                ], account.username)
+                ]
+                if state.case.route_shape is RouteShape.TENANT_WORKBENCH:
+                    self._send(200, {
+                        "objects": [{
+                            "key": record["id"],
+                            "ownership": {"user": record["owner"], "tenant": record["tenant"]},
+                            "routes": {"detail": record["href"],
+                                       "download": record["export_href"]},
+                        } for record in records],
+                        "total": len(records),
+                    }, account.username)
+                else:
+                    self._send(200, records, account.username)
                 return
             if path == state.approval_queue_path():
                 payload = ([{"id": state.case.approval_id, "href": state.approval_path()}]

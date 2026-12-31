@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from .auth_discovery import AuthPlan
 from .contracts import EngagementPolicy, MissionTicket
 from .form_login import FormLoginRecipe
+from .html_discovery import _read_ticket
 from .policy import PolicyEnforcer, canonical_origin
 from .storage import StoredTicket
 
@@ -85,4 +86,53 @@ def require_form_discovery_mission(
         enforcer.check_request(
             mission, url, method, "authenticate" if method == "POST" else "read",
         )
+    return plan
+
+
+def require_form_html_mission(
+    policy: EngagementPolicy, stored: StoredTicket, *,
+    login_url: str, identity_url: str, tenant: str, password: str,
+    recipe: FormLoginRecipe,
+) -> AuthPlan:
+    """Rebuild an exact read-only form capture under a non-replayable lease.
+
+    This checks the worker's route and request budget. The controller must also
+    rederive a non-seed route from its accepted source artifact before granting
+    context; the worker never treats a proposed HTML/JS route as observed.
+    """
+
+    mission = stored.mission
+    if (not isinstance(tenant, str) or not tenant
+            or not isinstance(password, str) or not password
+            or type(recipe) is not FormLoginRecipe
+            or stored.max_attempts != 1 or stored.replay_safe
+            or mission.persistent_action
+            or mission.permitted_tools != ("proxied_http",)
+            or mission.permitted_actions != ("authenticate", "read")
+            or mission.persona not in policy.allowed_personas):
+        raise IsolatedFormContractError("form HTML ticket or identity contract differs")
+    urls = (login_url, identity_url, mission.target_url,
+            *((recipe.preflight_url,) if recipe.preflight_url else ()))
+    if any(
+        not isinstance(url, str) or not urlsplit(url).path.startswith("/")
+        or urlsplit(url).query or urlsplit(url).fragment
+        or urlsplit(url).username is not None or urlsplit(url).password is not None
+        or canonical_origin(url) != canonical_origin(mission.target_url)
+        for url in urls
+    ) or mission.target_url in {login_url, identity_url, recipe.preflight_url}:
+        raise IsolatedFormContractError("form HTML routes are not exact same-origin paths")
+    if len(mission.prerequisites) > 1:
+        raise IsolatedFormContractError("form HTML capture has multiple source tickets")
+    plan = AuthPlan(
+        login_url=login_url, identity_url=identity_url,
+        tenant_by_persona={mission.persona: tenant},
+        password_for_persona=lambda persona: password if persona == mission.persona else "",
+        mode="cookie_form", form_recipe=recipe,
+    )
+    expected = _read_ticket(
+        policy, plan, mission.persona, mission.target_url, mission.ticket_id,
+        mission.prerequisites, mission.hypothesis,
+    )
+    if expected != stored:
+        raise IsolatedFormContractError("form HTML ticket routes or budget differ")
     return plan

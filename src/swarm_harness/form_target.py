@@ -39,6 +39,7 @@ class FormCase:
     root_login: bool = False
     false_identity: bool = False
     read_behavior: FormReadBehavior = FormReadBehavior.NORMAL
+    advertise_html: bool = False
 
     @classmethod
     def fresh(
@@ -46,6 +47,7 @@ class FormCase:
         root_login: bool = False,
         false_identity: bool = False,
         read_behavior: FormReadBehavior = FormReadBehavior.NORMAL,
+        advertise_html: bool = False,
     ) -> FormCase:
         rng = random.Random(seed)
         part = lambda: f"{rng.getrandbits(48):012x}"
@@ -55,6 +57,7 @@ class FormCase:
             require_preflight=require_preflight, root_login=root_login,
             false_identity=false_identity,
             read_behavior=read_behavior,
+            advertise_html=advertise_html,
         )
 
 
@@ -209,6 +212,21 @@ def _handler_type(state: FormState) -> type[BaseHTTPRequestHandler]:
                 )
                 self._json(200, {"user": reported, "tenant": reported_tenant,
                                  "links": {"home": "/api/home"}}, persona=persona)
+                return
+            if state.case.advertise_html and parsed.path == "/home":
+                with state.lock:
+                    state.child_reads += 1
+                    read_count = state.child_reads
+                if (state.case.read_behavior is FormReadBehavior.EXPIRE_ONCE
+                        and read_count == 1):
+                    self._json(401, {"error": "session expired"}, persona=persona)
+                    return
+                self._send(200, b'<html><script src="/static/app.js"></script></html>',
+                           kind="text/html; charset=utf-8", persona=persona)
+                return
+            if state.case.advertise_html and parsed.path == "/static/app.js":
+                self._send(200, b'const route = "/api/home";',
+                           kind="application/javascript", persona=persona)
                 return
             if parsed.path == "/api/home":
                 with state.lock:

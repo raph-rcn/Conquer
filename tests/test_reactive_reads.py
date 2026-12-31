@@ -41,6 +41,7 @@ class _Store:
 
     def __init__(self) -> None:
         self.admissions: list[str] = []
+        self.admission_records: list[dict] = []
         self.blocked_objects: set[str] = set()
         self.stopped_reason = ""
 
@@ -55,10 +56,19 @@ class _Store:
 
     def planning_snapshot(self, _ids, *, limit):
         assert limit == 200
-        return SimpleNamespace(tickets=(
-            SimpleNamespace(ticket_id="source-owner", result_evidence_ids=self.refs[:4]),
-            SimpleNamespace(ticket_id="source-peer", result_evidence_ids=self.refs[4:]),
-        ))
+        return SimpleNamespace(
+            engagement_id=self.engagement_id, captures_truncated=False,
+            tickets=(
+                SimpleNamespace(ticket_id="source-owner", status=TicketStatus.OBSERVED,
+                                result_evidence_ids=self.refs[:4], result_evidence_truncated=False),
+                SimpleNamespace(ticket_id="source-peer", status=TicketStatus.OBSERVED,
+                                result_evidence_ids=self.refs[4:], result_evidence_truncated=False),
+            ),
+        )
+
+    def observed_read_admissions(self, *, after_event_id, limit):
+        return tuple(row for row in self.admission_records
+                     if row["event_id"] > after_event_id)[:limit]
 
     def resource_locks_available(self, keys):
         return not any(key in self.blocked_objects for key in keys)
@@ -67,7 +77,7 @@ class _Store:
         return (0, 80)
 
     def list_candidates_ready_for_verification(self, *, limit):
-        assert limit == 8
+        assert limit == 9
         return ()
 
     async def list_unfinished(self):
@@ -76,19 +86,24 @@ class _Store:
     def ticket_status(self, _ticket_id):
         return TicketStatus.CLEAN
 
-    def admit_evidence_derived_ticket(self, ticket, _source, *, decision):
+    def admit_evidence_derived_ticket(self, ticket, source, *, decision):
         assert decision.opportunity.target_url == ticket.mission.target_url
         if ticket.id in self.admissions:
             return False
         self.admissions.append(ticket.id)
+        self.admission_records.append({
+            "event_id": len(self.admission_records) + 1,
+            "ticket": ticket, "source_evidence": source,
+        })
         return True
 
 
-def _planner(store: _Store, register_read):
+def _planner(store: _Store, register_read, mode_for=None,
+             allowed_actions=("authenticate", "read")):
     policy = EngagementPolicy(
         engagement_id=store.engagement_id, allowed_origins=(BASE,),
         allowed_personas=("owner", "peer"),
-        allowed_actions=("authenticate", "read"),
+        allowed_actions=allowed_actions,
         authentication_urls=(BASE + "/session",),
         allowed_ip_networks=("127.0.0.1/32",), max_requests=80,
     )
@@ -101,7 +116,7 @@ def _planner(store: _Store, register_read):
         store, policy, plan, lambda _digest: b"",
         owner_persona="owner", owner_tenant="tenant-a",
         attacker_persona="peer", attacker_tenant="tenant-b",
-        mode_for=lambda _ticket_id: "authenticated_discovery",
+        mode_for=mode_for or (lambda _ticket_id: "authenticated_discovery"),
         register_read=register_read,
     )
 
@@ -162,3 +177,109 @@ def test_mode_registration_failure_leaves_durable_ticket_unleased(
     # A subsequent callback cannot silently recover or lease that ticket.
     asyncio.run(planner.on_committed_result(lease, result))
     assert len(store.admissions) == 1
+
+
+def test_restart_replays_exact_accepted_read_and_does_not_duplicate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    descriptor = _descriptor("owner-17", 300)
+    store = _Store()
+    store.refs = (
+        descriptor.owner_login_ref, descriptor.owner_identity_ref,
+        descriptor.owner_object_ref, descriptor.owner_candidate_ref,
+        descriptor.attacker_login_ref, descriptor.attacker_identity_ref,
+        descriptor.attacker_object_ref, descriptor.attacker_candidate_ref,
+    )
+    monkeypatch.setattr(reactive_reads, "derive_observed_objects",
+                        lambda *_args, **_kwargs: (descriptor,))
+    first_registry: list[str] = []
+    first = _planner(store, lambda ticket_id, _item: first_registry.append(ticket_id))
+    asyncio.run(first.reconcile())
+    assert len(store.admission_records) == 1
+    assert first_registry == store.admissions
+
+    restarted_registry: list[str] = []
+    restarted = _planner(store, lambda ticket_id, _item: restarted_registry.append(ticket_id))
+    assert restarted_registry == store.admissions
+    assert restarted.selected[store.admissions[0]] == descriptor
+    asyncio.run(restarted.reconcile())
+    assert len(store.admission_records) == 1
+
+
+def test_recovery_rejects_changed_basis_before_registration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    descriptor = _descriptor("owner-17", 400)
+    store = _Store()
+    store.refs = (
+        descriptor.owner_login_ref, descriptor.owner_identity_ref,
+        descriptor.owner_object_ref, descriptor.owner_candidate_ref,
+        descriptor.attacker_login_ref, descriptor.attacker_identity_ref,
+        descriptor.attacker_object_ref, descriptor.attacker_candidate_ref,
+    )
+    monkeypatch.setattr(reactive_reads, "derive_observed_objects",
+                        lambda *_args, **_kwargs: (descriptor,))
+    asyncio.run(_planner(store, lambda *_args: None).reconcile())
+    store.admission_records[0]["source_evidence"] = {
+        "source-owner": ("0" * 64,), "source-peer": store.refs[4:],
+    }
+    registered: list[str] = []
+    with pytest.raises(ValueError, match="unique accepted source"):
+        _planner(store, lambda ticket_id, _item: registered.append(ticket_id))
+    assert not registered
+
+
+def test_budget_denial_keeps_observed_surface_untested(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    descriptor = _descriptor("owner-17", 500)
+    store = _Store()
+    store.refs = (
+        descriptor.owner_login_ref, descriptor.owner_identity_ref,
+        descriptor.owner_object_ref, descriptor.owner_candidate_ref,
+        descriptor.attacker_login_ref, descriptor.attacker_identity_ref,
+        descriptor.attacker_object_ref, descriptor.attacker_candidate_ref,
+    )
+    store.request_usage = lambda: (70, 80)
+    monkeypatch.setattr(reactive_reads, "derive_observed_objects",
+                        lambda *_args, **_kwargs: (descriptor,))
+    planner = _planner(store, lambda *_args: None)
+    asyncio.run(planner.reconcile())
+    assert not store.admissions
+    assert not planner.selected
+
+
+def test_paged_projection_counts_only_discovery_sources() -> None:
+    store = _Store()
+    ids = tuple(f"ticket-{index:04d}" for index in range(150))
+    sources = {ids[3], ids[147]}
+    store.list_ticket_ids = lambda *, after_ticket_id, limit: tuple(
+        item for item in ids if item > (after_ticket_id or "")
+    )[:limit]
+    planner = _planner(
+        store, lambda *_args: None,
+        mode_for=lambda ticket_id: (
+            "authenticated_discovery" if ticket_id in sources else "observed_read"
+        ),
+    )
+    assert planner._ticket_ids() == tuple(sorted(sources))
+
+
+def test_policy_denied_read_does_not_admit_or_test(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    descriptor = _descriptor("owner-17", 600)
+    store = _Store()
+    store.refs = (
+        descriptor.owner_login_ref, descriptor.owner_identity_ref,
+        descriptor.owner_object_ref, descriptor.owner_candidate_ref,
+        descriptor.attacker_login_ref, descriptor.attacker_identity_ref,
+        descriptor.attacker_object_ref, descriptor.attacker_candidate_ref,
+    )
+    monkeypatch.setattr(reactive_reads, "derive_observed_objects",
+                        lambda *_args, **_kwargs: (descriptor,))
+    planner = _planner(store, lambda *_args: None,
+                       allowed_actions=("authenticate",))
+    asyncio.run(planner.reconcile())
+    assert not store.admissions
+    assert not planner.selected

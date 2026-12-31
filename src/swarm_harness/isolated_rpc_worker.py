@@ -26,6 +26,10 @@ from typing import Callable, Iterator, Mapping
 from urllib.parse import urlsplit
 
 from .auth_discovery import AuthPlan, AuthenticatedLinkDiscoveryWorker, ObservedProtectedObject
+from .account_acquisition import (
+    AccountRpcContext, LocalRegistrationRecipe, _PhaseWorker,
+    _ticket as account_ticket,
+)
 from .anonymous_bootstrap import AnonymousBootstrapWorker, require_bootstrap_ticket
 from .authz_worker import ObservedReadWorker
 from .isolated_read_verifier import IsolatedReadVerifierCapture, verifier_logical_tickets
@@ -34,7 +38,7 @@ from .contracts import EngagementPolicy, MissionTicket
 from .coordination import Lease, WorkerResult
 from .html_discovery import AuthenticatedResourceCaptureWorker
 from .isolated_form_contract import (
-    form_recipe_from_record, require_form_discovery_mission,
+    form_recipe_from_record, require_form_discovery_mission, require_form_html_mission,
 )
 from .policy import PolicyBlocked, PolicyEnforcer
 from .remote_relay import RemoteRelayExecutor
@@ -355,6 +359,7 @@ def _execute_job(rpc: LeaseRpcClient, ticket_id: str, lease_id: str) -> dict:
         )
         auth = context["auth"]
         mode = context["mode"]
+        account_raw = context.get("account")
         plan = None
         if mode == "anonymous_bootstrap":
             if auth is not None or context.get("descriptor") is not None:
@@ -367,10 +372,13 @@ def _execute_job(rpc: LeaseRpcClient, ticket_id: str, lease_id: str) -> dict:
                                for name in base_fields)):
                 raise ValueError("persona secret differs from ticket")
             if auth["mode"] == "cookie_form":
-                if mode != "authenticated_discovery" or set(auth) != base_fields | {"form_recipe"}:
+                if (mode not in {"authenticated_discovery", "html_resource_capture"}
+                        or set(auth) != base_fields | {"form_recipe"}):
                     raise ValueError("form context mode or fields disagree")
                 recipe = form_recipe_from_record(auth["form_recipe"])
-                plan = require_form_discovery_mission(
+                validator = (require_form_discovery_mission if mode == "authenticated_discovery"
+                             else require_form_html_mission)
+                plan = validator(
                     policy, ticket, login_url=auth["login_url"],
                     identity_url=auth["identity_url"], tenant=auth["tenant"],
                     password=auth["password"], recipe=recipe,
@@ -453,10 +461,44 @@ def _execute_job(rpc: LeaseRpcClient, ticket_id: str, lease_id: str) -> dict:
             worker = AuthenticatedLinkDiscoveryWorker(
                 policy, plan, artifacts, store, executor_for_lease=factory_for,
             )
+        elif mode in {"account_register", "account_verify", "account_identity"}:
+            if (not isinstance(account_raw, dict)
+                    or set(account_raw) != {"recipe", "phase", "alias", "otp"}
+                    or not isinstance(account_raw["recipe"], dict)
+                    or set(account_raw["recipe"]) != {
+                        "register_url", "verify_url", "login_url", "identity_url",
+                        "sender_address", "expected_tenant", "manual_gate",
+                    }
+                    or account_raw["recipe"]["manual_gate"] is not None):
+                raise WorkerRpcError("Account phase context is malformed")
+            recipe = LocalRegistrationRecipe(**account_raw["recipe"])
+            account = AccountRpcContext(
+                recipe, account_raw["phase"], account_raw["alias"],
+                account_raw["otp"],
+            )
+            if (mode != "account_" + account.phase
+                    or auth is None or auth["mode"] != "bearer_json"
+                    or auth["tenant"] != recipe.expected_tenant
+                    or auth["login_url"] != recipe.login_url
+                    or auth["identity_url"] != recipe.identity_url
+                    or ticket != account_ticket(
+                        policy, mission.persona,
+                        {"register": recipe.register_url,
+                         "verify": recipe.verify_url,
+                         "identity": recipe.identity_url}[account.phase],
+                        account.phase, mission.prerequisites, recipe,
+                    )):
+                raise WorkerRpcError("Account phase differs from canonical ticket")
+            worker = _PhaseWorker(
+                policy, recipe, artifacts, store, account.phase, factory_for,
+                expected_ticket=ticket, alias=account.alias,
+                password=auth["password"], otp=account.otp,
+                isolated_transport=True,
+            )
         elif mode == "html_resource_capture":
             assert plan is not None
-            if auth["mode"] != "bearer_json" or context.get("descriptor") is not None:
-                raise WorkerRpcError("HTML capture requires exact Bearer read context")
+            if context.get("descriptor") is not None:
+                raise WorkerRpcError("HTML capture cannot receive a read descriptor")
             worker = AuthenticatedResourceCaptureWorker(
                 policy, plan, artifacts, store, executor_for_lease=factory_for,
             )

@@ -68,11 +68,39 @@ It also declares the tools available to each strategy; an empty or unequal
 toolset prevents a suite case from being marked matched. This declaration is
 an auditable runner claim, not proof from the target.
 
+The export suite accepts an opt-in `route_shapes` tuple. `LINKED_V3` retains
+the existing `href` navigation. `TENANT_WORKBENCH` moves records and decisions
+under `/workbench/v2/`, advertises a nested `resources.objects.url` rather
+than an `href` list, and returns collection objects with separate ownership
+and route envelopes. The same owner-only export contract and hidden behavior
+apply. This is a second deterministic local API shape, not an external app.
+The current bounded discovery scanner does not interpret that navigation, so
+the matched one-worker/pool pair observes authentication and the root but
+does not complete the required workflow evidence. The scorer excludes it
+from aggregate effects and names the missing workflow. That result measures
+a specific generalization gap; it cannot be counted as a clean test or as
+evidence of an advantage for either strategy.
+
 The default 80-request suite evaluates export behavior and leaves approval
 untested. `run_heldout_approval_suite` uses a 160-request ceiling and creates
 fresh vulnerable, protected, decoy and transient approval cases with export
 protected in every case. The two strategies still receive the same accounts,
 scope, tools, time, request cap and zero model spend.
+
+Each pair declares its required workflow evidence **before** either arm runs.
+The export suite requires authenticated record discovery and cross-persona
+export; the approval suite requires the approval state gate. `paired_cases`
+counts every attempted pair, `matched_cases` counts pairs with equal admitted
+policy, ceilings and declared tools, and `eligible_cases` counts pairs where
+both arms also complete the declared evidence slice within the clock and
+request caps. `excluded_cases` and `exclusion_reasons` retain missing workflow
+evidence, pending verification, missing target observations, uncorroborated
+requests, blocked or unfinished tickets, unreadable committed captures and
+cleanup debt. Only eligible pairs
+enter `single_effects`, `dynamic_effects` and false-report aggregates. An
+`INCOMPLETE` full run can complete the predeclared export slice while approval
+remains untested; its full run state and 2/3 workflow coverage stay visible.
+An excluded decoy or blocked arm is not a clean negative or a comparative win.
 
 The benchmark does not assign a winner on one run. Compare independently
 reproduced effects, false reports, critical workflow coverage, elapsed time,
@@ -119,8 +147,18 @@ more non-health requests than were reserved and neither count exceeded the
 cap. It does **not** link a particular reservation to a particular request:
 an unused reservation can mask a direct unreserved request. The benchmark
 therefore sets `per_request_accounting_attested=False` even when totals agree.
-It scores the target-corroborated protected effect independently of this
-aggregate count check and records a count shortfall as an uncertainty.
+The scorer now also matches each non-health target request against a distinct
+content-addressed, lease-provenance capture with exact method, path, persona,
+status, request and response hashes. A target request lacking such a capture
+excludes that pair from comparative aggregates even if an unused reservation
+made the total look consistent. Duplicate byte-identical requests remain
+conservatively unmatched when one content-addressed artifact cannot prove
+separate captures. This capture check detects an uncaptured direct request;
+it still does not attest that each capture used a specific reservation or
+that no out-of-scope socket attempt occurred. Individual relay receipts and
+complete isolated egress telemetry remain future work. Protected effects
+are scored separately from the comparative eligibility gate, and raw scores
+for excluded pairs remain visible.
 
 An invalid `VERIFIED` row increments `invalid_verified_claims`, not the effect
 count. A report that names an invalid or unverified candidate increments
@@ -187,8 +225,12 @@ mutation. Model spend was zero. Reserved requests ranged from 55 to 74 of the
 
 The decoy remains an incomplete anomaly rather than a durable controlled
 negative, so its cross-persona workflow is not credited. Aggregate request
-counts were consistent in this sample; individual reservations were not
-matched to target requests. External scope attempts remain unknown. Both
+counts were consistent in this sample; the historical totals in this section
+describe all raw pairs, including decoys. The current comparative aggregate
+excludes any pair that lacks the predeclared workflow evidence or capture
+coverage; these historical observations must not be read as an eligible-pair
+uplift result. Individual reservations were not matched to target requests.
+External scope attempts remain unknown. Both
 strategies used the same deterministic, zero-model workflow, and this small
 synthetic sample provides no basis for an autonomy or performance uplift claim.
 An earlier run with the decision callback only on discovery results left one

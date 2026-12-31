@@ -1,0 +1,92 @@
+# Disposable proof of a certificate-checked HTTPS target and exact Chromium TLS interception.
+# No target, database, or relay ports are published to the host.
+x-runtime: &runtime
+  image: swarm-pentest-https-browser-isolation:local
+  build:
+    context: .
+    dockerfile: Dockerfile.runtime-isolation
+  read_only: true
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs:
+    - /tmp:rw,nosuid,size=256m
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: swarm_runtime_isolation
+      POSTGRES_USER: swarm_runtime_isolation
+      POSTGRES_PASSWORD: local_disposable_fixture_only
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U swarm_runtime_isolation -d swarm_runtime_isolation"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+    networks: [target_net]
+    volumes:
+      - db_data:/var/lib/postgresql/data
+
+  target:
+    <<: *runtime
+    command: ["target"]
+    environment:
+      RUNTIME_HTTPS_FIXTURE: "1"
+    networks: [target_net]
+    volumes:
+      - ${RUNTIME_SECRET_DIR:?disposable fixture secret directory required}:/run/fixture-secrets:ro
+      - ${RUNTIME_TARGET_TLS_DIR:?disposable target TLS directory required}:/run/target-tls:ro
+
+  relay:
+    <<: *runtime
+    command: ["relay"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      target:
+        condition: service_started
+    environment:
+      RUNTIME_DATABASE_URL: postgresql://swarm_runtime_isolation:local_disposable_fixture_only@postgres:5432/swarm_runtime_isolation
+      RUNTIME_HTTPS_FIXTURE: "1"
+    networks: [target_net, worker_net]
+    volumes:
+      - ${RUNTIME_SECRET_DIR:?disposable fixture secret directory required}:/run/fixture-secrets:ro
+      - ${RUNTIME_EXCHANGE_DIR:?disposable result directory required}:/exchange
+      - ${RUNTIME_RELAY_CA_DIR:?disposable relay CA directory required}:/run/relay-ca:ro
+
+  worker:
+    <<: *runtime
+    command: ["worker"]
+    # Match the owner of the disposable 0600 fixture files and private result
+    # directory. The worker must not gain root merely to read those mounts.
+    user: "${RUNTIME_WORKER_UID:?fixture owner UID required}:${RUNTIME_WORKER_GID:?fixture owner GID required}"
+    tmpfs:
+      - /tmp:rw,nosuid,size=256m
+    depends_on:
+      relay:
+        condition: service_started
+    environment:
+      RUNTIME_HOST_PROBE_PORT: ${RUNTIME_HOST_PROBE_PORT:-0}
+      RUNTIME_HTTPS_FIXTURE: "1"
+      HOME: /tmp/runtime-browser-home
+      XDG_CONFIG_HOME: /tmp/runtime-browser-home/.config
+      XDG_CACHE_HOME: /tmp/runtime-browser-home/.cache
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    networks: [worker_net]
+    volumes:
+      - ${RUNTIME_SECRET_DIR:?disposable fixture secret directory required}:/run/fixture-secrets:ro
+      - ${RUNTIME_EXCHANGE_DIR:?disposable result directory required}:/exchange
+      - ${RUNTIME_BROWSER_TLS_DIR:?disposable browser TLS directory required}:/run/browser-tls:ro
+
+networks:
+  target_net:
+    internal: true
+  worker_net:
+    internal: true
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+
+volumes:
+  db_data:

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -26,7 +27,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 from .heldout_target import (ApprovalBehavior, ExportBehavior, HeldoutCase, HeldoutTarget,
-                             RequestRecord, TargetAccess, start_heldout_target)
+                             RequestRecord, RouteShape, TargetAccess, start_heldout_target)
 from .storage import PostgresStore
 
 
@@ -57,6 +58,8 @@ class BenchmarkMetrics:
     coordinator_state: str
     available_tools: tuple[str, ...]
     candidate_count: int
+    pending_candidates: int
+    unresolved_tickets: int
     verified_claims: int
     independently_reproduced_effects: int
     reproduced_export_effects: int
@@ -71,6 +74,9 @@ class BenchmarkMetrics:
     request_cap: int
     request_count_consistent: bool
     per_request_accounting_attested: bool
+    requests_with_corroborated_capture: int
+    requests_without_corroborated_capture: int
+    unreadable_committed_captures: int
     model_spend_usd: Decimal
     model_cap_usd: Decimal
     policy_denial_events: int
@@ -98,12 +104,15 @@ class BenchmarkMetrics:
 @dataclass(frozen=True, slots=True)
 class MatchedComparison:
     case_id: str
+    required_workflows: tuple[str, ...]
     dynamic_pool: BenchmarkMetrics
     single_worker: BenchmarkMetrics
     policy_match: bool
     matched_limits: bool
     toolset_match: bool
     first_strategy: str
+    comparison_eligible: bool
+    exclusion_reasons: tuple[str, ...]
     note: str
 
 
@@ -112,10 +121,13 @@ class SuiteResult:
     comparisons: tuple[MatchedComparison, ...]
     paired_cases: int
     matched_cases: int
+    eligible_cases: int
+    excluded_cases: int
     single_effects: int
     dynamic_effects: int
     single_false_reports: int
     dynamic_false_reports: int
+    uncertainties: tuple[str, ...]
     note: str
 
 
@@ -131,6 +143,7 @@ class _Exchange:
     body: object
     request_body: object | None
     request_headers: tuple[tuple[str, str], ...]
+    target_record: RequestRecord
 
 
 def _read_exchange(
@@ -211,23 +224,22 @@ def _read_exchange(
                 return None
             with target.state.lock:
                 persona = target.state.cookie_sessions.get(issued_token)
+        target_record = RequestRecord(
+            method, path, persona, status,
+            hashlib.sha256(response_bytes).hexdigest(),
+            hashlib.sha256(token.encode()).hexdigest() if token else None,
+            hashlib.sha256(issued_token.encode()).hexdigest()
+            if path == "/cookie/session" and issued_token else None,
+            control_digest,
+            hashlib.sha256(request_bytes).hexdigest(),
+        )
         with target.state.lock:
-            corroborated = any(
-                item == RequestRecord(
-                    method, path, persona, status,
-                    hashlib.sha256(response_bytes).hexdigest(),
-                    hashlib.sha256(token.encode()).hexdigest() if token else None,
-                    hashlib.sha256(issued_token.encode()).hexdigest()
-                    if path == "/cookie/session" and issued_token else None,
-                    control_digest,
-                    hashlib.sha256(request_bytes).hexdigest(),
-                )
-                for item in target.state.requests
-            )
+            corroborated = target_record in target.state.requests
         if not corroborated:
             return None
         return _Exchange(ref, method, path, status, persona, token, issued_token,
-                         body, request_body, tuple((name, value) for name, value in headers))
+                         body, request_body, tuple((name, value) for name, value in headers),
+                         target_record)
     except (OSError, KeyError, TypeError, ValueError, UnicodeDecodeError, binascii.Error):
         return None
 
@@ -567,6 +579,22 @@ def _committed_captures(
     return tuple(captures), unreadable
 
 
+def _corroborated_capture_coverage(
+    target_requests: tuple[RequestRecord, ...], capture_records: tuple[RequestRecord, ...],
+) -> tuple[int, int]:
+    """Count distinct durable captures against the target oracle conservatively.
+
+    A content-addressed artifact cannot prove two byte-identical requests were
+    separately captured. An unmatched request remains an uncertainty even
+    when an unused reservation masks it in the aggregate counter.
+    """
+
+    observed = Counter(item for item in target_requests if item.path != "/health")
+    captured = Counter(capture_records)
+    matched = sum((observed & captured).values())
+    return matched, sum(observed.values()) - matched
+
+
 def _tested_workflows(
     target: HeldoutTarget, captures: tuple[_Exchange, ...],
     verified_export_effects: int, verified_foreign_negative: bool,
@@ -778,6 +806,11 @@ def score_heldout_run(
             "SELECT candidate_id,ticket_id,status FROM candidates WHERE engagement_id=%s",
             (record.engagement_id,),
         ).fetchall()
+        unresolved_tickets = conn.execute(
+            """SELECT count(*) AS total FROM tickets WHERE engagement_id=%s
+               AND status IN ('READY','LEASED','BLOCKED','INCOMPLETE','EXHAUSTED')""",
+            (record.engagement_id,),
+        ).fetchone()["total"]
         verifications = conn.execute(
             """SELECT r.* FROM verification_runs r JOIN candidates c
                ON c.candidate_id=r.candidate_id WHERE c.engagement_id=%s""",
@@ -814,7 +847,15 @@ def score_heldout_run(
         for event in event_rows if event["event_type"] == "VERIFIER_TICKET_ADMITTED"
     }
     with target.state.lock:
-        observed_requests = sum(item.path != "/health" for item in target.state.requests)
+        target_requests = tuple(target.state.requests)
+    observed_requests = sum(item.path != "/health" for item in target_requests)
+    # Coverage needs a committed worker result, not an uploaded artifact that
+    # could be abandoned when its lease fails. `_committed_captures` reopens
+    # only provenance-bound refs accepted in a RESULT outcome.
+    capture_records = tuple(exchange.target_record for exchange in captures)
+    captured_requests, uncaptured_requests = _corroborated_capture_coverage(
+        target_requests, capture_records,
+    )
     request_count_consistent = (
         observed_requests <= engagement["requests_reserved"] <= engagement["max_requests"]
         and observed_requests <= engagement["max_requests"]
@@ -904,8 +945,13 @@ def score_heldout_run(
     uncertainty: list[str] = []
     if unreadable:
         uncertainty.append(f"{unreadable} committed artifact references were not readable captures")
-    if any(item["status"] in {"CANDIDATE", "NEEDS_VERIFICATION"} for item in candidates):
+    pending_candidates = sum(
+        item["status"] in {"CANDIDATE", "NEEDS_VERIFICATION"} for item in candidates
+    )
+    if pending_candidates:
         uncertainty.append("candidate verification remains pending")
+    if unresolved_tickets:
+        uncertainty.append(f"{unresolved_tickets} tickets remain blocked, incomplete or unfinished")
     if invalid_verified:
         uncertainty.append("a durable VERIFIED status failed independent target-truth scoring")
     if duplicate_valid_proofs:
@@ -916,6 +962,10 @@ def score_heldout_run(
         uncertainty.append("approval mutation journal remains in flight; cleanup is not proven")
     if not request_count_consistent:
         uncertainty.append("target observed more requests than the controller reserved")
+    if uncaptured_requests:
+        uncertainty.append(
+            f"{uncaptured_requests} target requests lacked distinct corroborated durable captures"
+        )
     uncertainty.append(
         "aggregate request counts cannot attest a reservation for each target request"
     )
@@ -931,7 +981,9 @@ def score_heldout_run(
         approval_behavior=target.truth.approval_behavior,
         coordinator_state=record.coordinator_state,
         available_tools=record.available_tools,
-        candidate_count=len(candidates), verified_claims=len(verified_rows),
+        candidate_count=len(candidates), pending_candidates=pending_candidates,
+        unresolved_tickets=unresolved_tickets,
+        verified_claims=len(verified_rows),
         independently_reproduced_effects=independently_reproduced,
         reproduced_export_effects=reproduced_export,
         reproduced_approval_effects=reproduced_approval,
@@ -943,6 +995,9 @@ def score_heldout_run(
         request_cap=engagement["max_requests"],
         request_count_consistent=request_count_consistent,
         per_request_accounting_attested=False,
+        requests_with_corroborated_capture=captured_requests,
+        requests_without_corroborated_capture=uncaptured_requests,
+        unreadable_committed_captures=unreadable,
         model_spend_usd=engagement["model_cost_spent"],
         model_cap_usd=engagement["max_model_cost_usd"],
         policy_denial_events=observed_denials,
@@ -961,10 +1016,18 @@ def run_matched_comparison(
     *, dynamic_workers: int = 3, deadline_seconds: float = 120.0,
     request_cap: int = 80, model_cap: Decimal = Decimal("0"),
     fault: str | None = None, first_strategy: str = "single_worker",
+    required_workflows: tuple[str, ...] = (
+        "authenticated_record_discovery", "cross_persona_export",
+    ),
 ) -> MatchedComparison:
     if (dynamic_workers < 2 or deadline_seconds <= 0 or request_cap < 1
             or not model_cap.is_finite() or model_cap < 0
-            or first_strategy not in {"single_worker", "dynamic_pool"}):
+            or first_strategy not in {"single_worker", "dynamic_pool"}
+            or not required_workflows or len(set(required_workflows)) != len(required_workflows)
+            or not set(required_workflows).issubset({
+                "authenticated_record_discovery", "cross_persona_export",
+                "approval_state_gate",
+            })):
         raise ValueError("matched evaluation requires positive bounds and a parallel pool")
     metrics: dict[str, BenchmarkMetrics] = {}
     policy_records: dict[str, dict] = {}
@@ -1023,14 +1086,55 @@ def run_matched_comparison(
         bool(metrics["single_worker"].available_tools)
         and metrics["single_worker"].available_tools == metrics["dynamic_pool"].available_tools
     )
+    exclusion_reasons: list[str] = []
+    if not policy_match:
+        exclusion_reasons.append("admitted policies differ beyond origin and pool width")
+    if not matched_limits:
+        exclusion_reasons.append("request or model-spend ceilings differ")
+    if not toolset_match:
+        exclusion_reasons.append("declared tools are absent or differ")
+    for label in ("single_worker", "dynamic_pool"):
+        arm = metrics[label]
+        if arm.coordinator_state not in {"DRAINED", "INCOMPLETE"}:
+            exclusion_reasons.append(f"{label} ended in an invalid run state")
+        missing_workflows = set(required_workflows) - set(arm.tested_workflows)
+        if missing_workflows:
+            exclusion_reasons.append(
+                f"{label} did not complete required workflow evidence: "
+                + ", ".join(sorted(missing_workflows))
+            )
+        if arm.pending_candidates:
+            exclusion_reasons.append(f"{label} has pending independent verification")
+        if arm.unresolved_tickets:
+            exclusion_reasons.append(f"{label} has blocked, incomplete or unfinished tickets")
+        if arm.elapsed_ms > deadline_seconds * 1000:
+            exclusion_reasons.append(f"{label} exceeded the matched wall-clock limit")
+        if not arm.request_count_consistent:
+            exclusion_reasons.append(f"{label} has more target requests than reservations")
+        if arm.requests_observed == 0:
+            exclusion_reasons.append(f"{label} has no target-side request observations")
+        if arm.requests_without_corroborated_capture:
+            exclusion_reasons.append(
+                f"{label} has {arm.requests_without_corroborated_capture} target requests "
+                "without distinct durable captures"
+            )
+        if arm.unreadable_committed_captures:
+            exclusion_reasons.append(f"{label} has unreadable committed captures")
+        if arm.unexpected_mutations:
+            exclusion_reasons.append(f"{label} has fixture cleanup debt")
     return MatchedComparison(
         case_id=case.case_id,
+        required_workflows=required_workflows,
         dynamic_pool=metrics["dynamic_pool"], single_worker=metrics["single_worker"],
         policy_match=policy_match, matched_limits=matched_limits,
         toolset_match=toolset_match,
         first_strategy=first_strategy,
-        note=("The runner received the same case, accounts and bounds. Policy and toolset "
-              "matches are reported separately; worker behavior still requires audit. "
+        comparison_eligible=not exclusion_reasons,
+        exclusion_reasons=tuple(exclusion_reasons),
+        note=("The runner received the same case, accounts and bounds. Eligibility applies "
+              "only to predeclared workflow evidence, not full-engagement completion. Full "
+              "run states remain visible; individual reservations and external egress are "
+              "not attested. "
               f"{first_strategy} ran first."),
     )
 
@@ -1040,10 +1144,11 @@ def run_heldout_suite(
     *, seeds: tuple[int, ...], dynamic_workers: int = 3,
     deadline_seconds: float = 120.0, request_cap: int = 80,
     model_cap: Decimal = Decimal("0"), fault: str | None = None,
+    route_shapes: tuple[RouteShape, ...] = (RouteShape.LINKED_V3,),
 ) -> SuiteResult:
-    """Run randomized target variants; score every case before aggregating."""
+    """Run randomized target variants; keep unsupported shapes visible."""
 
-    cases = heldout_suite_cases(seeds)
+    cases = heldout_suite_cases(seeds, route_shapes=route_shapes)
     comparisons = tuple(
         run_matched_comparison(
             dsn, output_dir, case, runner,
@@ -1060,19 +1165,27 @@ def run_heldout_suite(
 
 
 def _summarize_suite(comparisons: tuple[MatchedComparison, ...]) -> SuiteResult:
+    eligible = tuple(item for item in comparisons if item.comparison_eligible)
     return SuiteResult(
         comparisons=comparisons,
         paired_cases=len(comparisons),
         matched_cases=sum(item.policy_match and item.matched_limits and item.toolset_match
                           for item in comparisons),
+        eligible_cases=len(eligible),
+        excluded_cases=len(comparisons) - len(eligible),
         single_effects=sum(item.single_worker.independently_reproduced_effects
-                           for item in comparisons),
+                           for item in eligible),
         dynamic_effects=sum(item.dynamic_pool.independently_reproduced_effects
-                            for item in comparisons),
-        single_false_reports=sum(item.single_worker.false_reports for item in comparisons),
-        dynamic_false_reports=sum(item.dynamic_pool.false_reports for item in comparisons),
-        note=("These are local synthetic effects only. A single suite does not estimate "
-              "general discovery quality or justify an uplift claim."),
+                            for item in eligible),
+        single_false_reports=sum(item.single_worker.false_reports for item in eligible),
+        dynamic_false_reports=sum(item.dynamic_pool.false_reports for item in eligible),
+        uncertainties=tuple(
+            f"{item.case_id}: {reason}"
+            for item in comparisons for reason in item.exclusion_reasons
+        ),
+        note=("Aggregates include only eligible paired local synthetic runs. Each excluded "
+              "pair remains visible in comparisons. Individual reservation links and "
+              "external egress are not attested; this suite cannot justify uplift."),
     )
 
 
@@ -1109,6 +1222,7 @@ def run_heldout_approval_suite(
             dsn, output_dir, case, runner,
             dynamic_workers=dynamic_workers, deadline_seconds=deadline_seconds,
             request_cap=request_cap, model_cap=model_cap, fault=fault,
+            required_workflows=("approval_state_gate",),
             first_strategy=(
                 "single_worker" if (index + index // len(ApprovalBehavior)) % 2 == 0
                 else "dynamic_pool"
@@ -1119,20 +1233,29 @@ def run_heldout_approval_suite(
     return _summarize_suite(comparisons)
 
 
-def heldout_suite_cases(seeds: tuple[int, ...]) -> tuple[HeldoutCase, ...]:
-    """Separate route identities across behaviors while keeping pairs matched."""
+def heldout_suite_cases(
+    seeds: tuple[int, ...], *,
+    route_shapes: tuple[RouteShape, ...] = (RouteShape.LINKED_V3,),
+) -> tuple[HeldoutCase, ...]:
+    """Separate route and schema identities across behaviors and shapes."""
 
     if (not seeds or len(set(seeds)) != len(seeds)
             or any(not isinstance(seed, int) or isinstance(seed, bool) or seed < 0
-                   for seed in seeds)):
-        raise ValueError("a nonempty set of distinct nonnegative held-out seeds is required")
+                   for seed in seeds)
+            or not isinstance(route_shapes, tuple) or not route_shapes
+            or any(type(shape) is not RouteShape for shape in route_shapes)
+            or len(set(route_shapes)) != len(route_shapes)):
+        raise ValueError("distinct seeds and route shapes are required")
     return tuple(
         HeldoutCase.fresh(
             int.from_bytes(hashlib.sha256(
-                f"heldout-suite-v2:{seed}:{behavior.value}".encode(),
+                (f"heldout-suite-v2:{seed}:{behavior.value}"
+                 + (f":{shape.value}" if shape is not RouteShape.LINKED_V3 else "")
+                ).encode(),
             ).digest()[:8], "big"),
-            behavior,
+            behavior, route_shape=shape,
         )
         for seed in seeds
+        for shape in route_shapes
         for behavior in ExportBehavior
     )

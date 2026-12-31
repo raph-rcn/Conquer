@@ -16,5 +16,16 @@ real pinned worker/relay, injects a terminal synthetic peer worker crash,
 checks that the owner's same-origin HTML/JS route work continues through the
 failure callback, and reconstructs the controller and mode registry from
 durable decisions.
-It uses a disposable loopback target and does not establish a general live
-vulnerability-testing lane.
+`tests/test_live_form_html_entry_docker.py` exercises a reviewed form-cookie
+HTML seed on the combined live entry, including JSON discovery, CSRF/session
+reacquisition and recovered route modes. Both use disposable loopback targets.
+
+`tests/test_live_reactive_entry.py` exercises a separate opt-in owner-only
+private-export JSON read. A committed candidate is left pending after the
+main coordinator drains; a fresh controller re-derives its accepted source,
+dispatches an isolated verifier, and records the local protected effect.
+The reviewed observed-read path guards admission and RPC request reservations
+with a ten-request verifier allowance. A crash while unrelated leases are
+still active can leave account locks quarantined. Other controller request
+paths are outside this floor. These tests do not establish a general live
+vulnerability-testing lane or production recovery.

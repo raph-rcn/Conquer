@@ -139,6 +139,33 @@ def test_pre_request_crash_retries_without_losing_proof(
     assert metrics.false_reports == 0
 
 
+def test_matched_export_slice_retains_full_incomplete_state(
+    tmp_path: Path, cleanup_schemas: list[tuple[str, str]],
+) -> None:
+    dsn = database()
+    pair = run_matched_comparison(
+        dsn, tmp_path, HeldoutCase.fresh(517, ExportBehavior.VULNERABLE),
+        run_heldout_access, dynamic_workers=2, deadline_seconds=120,
+        request_cap=80, model_cap=Decimal("0"),
+    )
+    cleanup_schemas.extend((dsn, arm.schema) for arm in (
+        pair.single_worker, pair.dynamic_pool,
+    ))
+    assert pair.required_workflows == (
+        "authenticated_record_discovery", "cross_persona_export",
+    )
+    assert pair.comparison_eligible and not pair.exclusion_reasons
+    assert pair.policy_match and pair.matched_limits and pair.toolset_match
+    for arm in (pair.single_worker, pair.dynamic_pool):
+        assert arm.coordinator_state == "INCOMPLETE"  # approval intentionally untested
+        assert arm.pending_candidates == 0
+        assert arm.unresolved_tickets == 0
+        assert arm.requests_observed == arm.requests_with_corroborated_capture
+        assert arm.requests_without_corroborated_capture == 0
+        assert arm.per_request_accounting_attested is False
+        assert arm.independently_reproduced_effects == 1
+
+
 def test_durable_store_rejects_verified_without_freshness_admission(
     tmp_path: Path, cleanup_schemas: list[tuple[str, str]],
     monkeypatch: pytest.MonkeyPatch,

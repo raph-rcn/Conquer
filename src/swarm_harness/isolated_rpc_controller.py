@@ -21,6 +21,10 @@ import time
 from typing import Mapping
 
 from .auth_discovery import AuthPlan, ObservedProtectedObject, derive_observed_objects
+from .account_acquisition import (
+    AccountRpcContext, BootstrapState, _ticket as account_ticket,
+    assess_account_bootstrap,
+)
 from .anonymous_bootstrap import require_bootstrap_ticket, validate_redacted_bootstrap_artifact
 from .authz_worker import build_observed_read_ticket
 from .authz_verifier import build_observed_read_verifier_ticket
@@ -32,7 +36,7 @@ from .html_discovery import (
     ApprovedReadRoute, RouteTier, derived_read_ticket, html_seed,
 )
 from .isolated_form_contract import (
-    form_recipe_record, require_form_discovery_mission,
+    form_recipe_record, require_form_discovery_mission, require_form_html_mission,
 )
 from .mapping import CapturedExchange as MappedExchange
 from .policy import PolicyBlocked, PolicyEnforcer
@@ -44,6 +48,83 @@ from .verifier_followup import ProofReadyCandidate
 
 _CAPABILITY = re.compile(r"[A-Za-z0-9_-]{43}\Z")
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+_ACCOUNT_HEADER_NAMES = frozenset({
+    "authorization", "cache-control", "connection", "content-length",
+    "content-type", "date", "host", "server", "vary", "x-bug-bounty",
+    "x-swarm-egress-pinned-ip",
+})
+
+
+def _validate_account_redaction(raw: bytes, session: _Session) -> None:
+    """Reject secret-bearing uploads from a local account-phase container."""
+
+    def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        value: dict[str, object] = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError("duplicate artifact field")
+            value[key] = item
+        return value
+
+    def headers(value: object) -> None:
+        if (not isinstance(value, list)
+                or any(not isinstance(row, list) or len(row) != 2
+                       or not isinstance(row[0], str)
+                       or re.fullmatch(r"[A-Za-z0-9-]{1,64}", row[0]) is None
+                       or row[0].lower() not in _ACCOUNT_HEADER_NAMES
+                       or row[1] != "[REDACTED]" for row in value)):
+            raise ValueError("account headers were not redacted")
+
+    def body(value: object, *, response: bool) -> None:
+        if not isinstance(value, str):
+            raise ValueError("account body encoding is invalid")
+        decoded = base64.b64decode(value, validate=True)
+        if decoded in {b"", b"[REDACTED]"}:
+            return
+        if response and session.mode == "account_identity":
+            try:
+                summary = json.loads(decoded, object_pairs_hook=unique)
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise ValueError("account identity summary is malformed") from exc
+            if summary == {"user": session.lease.ticket.mission.persona,
+                           "tenant": session.tenant}:
+                return
+        raise ValueError("account body contains unredacted fields")
+
+    try:
+        row = json.loads(raw, object_pairs_hook=unique)
+        if not isinstance(row, dict):
+            raise ValueError("account artifact is not an object")
+        mission = session.lease.ticket.mission
+        if set(row) == {"method", "url", "headers", "body_b64"}:
+            if (row["method"], row["url"]) not in mission.request_allowlist:
+                raise ValueError("account request artifact differs from ticket")
+            headers(row["headers"])
+            body(row["body_b64"], response=False)
+        elif set(row) == {"status", "headers", "body_b64"}:
+            if type(row["status"]) is not int or not 100 <= row["status"] <= 599:
+                raise ValueError("account response status is invalid")
+            headers(row["headers"])
+            body(row["body_b64"], response=True)
+        elif set(row) == {
+            "method", "url", "request_headers", "request_body_b64", "status",
+            "response_headers", "response_body_b64", "pinned_ip",
+        }:
+            if ((row["method"], row["url"]) not in mission.request_allowlist
+                    or type(row["status"]) is not int
+                    or not 100 <= row["status"] <= 599
+                    or not isinstance(row["pinned_ip"], str)
+                    or (row["pinned_ip"] and
+                        re.fullmatch(r"[0-9A-Fa-f:.]{1,39}", row["pinned_ip"]) is None)):
+                raise ValueError("account exchange differs from ticket")
+            headers(row["request_headers"])
+            headers(row["response_headers"])
+            body(row["request_body_b64"], response=False)
+            body(row["response_body_b64"], response=True)
+        else:
+            raise ValueError("account artifact schema is invalid")
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError) as exc:
+        raise LeaseRpcDenied("Account artifact is not safely redacted") from exc
 
 
 class LeaseRpcDenied(RuntimeError):
@@ -75,6 +156,7 @@ class _Session:
     descriptor: ObservedProtectedObject | None
     capability_digest: str = field(repr=False)
     owner_auth: tuple[str, str, str] | None = field(default=None, repr=False)
+    account_context: AccountRpcContext | None = field(default=None, repr=False)
     grants: dict[str, tuple[str, str, str, str]] = field(default_factory=dict, repr=False)
     uploaded: dict[str, int] = field(default_factory=dict, repr=False)
     lock: RLock = field(default_factory=RLock, repr=False)
@@ -83,13 +165,57 @@ class _Session:
 class LeaseRpcAuthority:
     def __init__(self, store: PostgresStore, policy: EngagementPolicy,
                  proxy: ScopedEgressProxy, artifacts: SecureArtifactStore,
-                 *, relay_journal: RelayDigestJournal | None = None) -> None:
+                 *, relay_journal: RelayDigestJournal | None = None,
+                 observed_read_verifier_floor: int = 0) -> None:
         if relay_journal is not None and getattr(proxy, "digest_journal", None) is not relay_journal:
             raise ValueError("RPC authority and relay must share the same digest journal")
+        if type(observed_read_verifier_floor) is not int or observed_read_verifier_floor not in {0, 10}:
+            raise ValueError("Observed-read verifier floor must be disabled or ten requests")
+        if observed_read_verifier_floor and type(store) is not PostgresStore:
+            raise ValueError("Observed-read verifier floor requires durable PostgreSQL authority")
         self.store, self.policy, self.proxy, self.artifacts = store, policy, proxy, artifacts
         self.relay_journal = relay_journal
+        self.observed_read_verifier_floor = observed_read_verifier_floor
         self._sessions: dict[str, _Session] = {}
         self._lock = RLock()
+
+    def register_account(self, lease: Lease, *, context: AccountRpcContext,
+                         password: str) -> str:
+        """Mint one local account-phase capability without exposing mailbox access."""
+
+        mission = lease.ticket.mission
+        if (type(context) is not AccountRpcContext or not password
+                or self.relay_journal is not None
+                or assess_account_bootstrap(self.policy, context.recipe).state is not BootstrapState.READY):
+            raise LeaseRpcDenied("Account RPC is limited to a reviewed local recipe")
+        expected_url = {
+            "register": context.recipe.register_url,
+            "verify": context.recipe.verify_url,
+            "identity": context.recipe.identity_url,
+        }[context.phase]
+        try:
+            expected = account_ticket(
+                self.policy, mission.persona, expected_url, context.phase,
+                mission.prerequisites, context.recipe,
+            )
+        except (ValueError, PolicyBlocked) as exc:
+            raise LeaseRpcDenied("Account phase cannot be derived from policy") from exc
+        if (lease.ticket != expected
+                or self.store.current_lease_id(mission.ticket_id, mission) != lease.lease_id):
+            raise LeaseRpcDenied("Account phase differs from its current canonical lease")
+        token = secrets.token_urlsafe(32)
+        session = _Session(
+            lease, "account_" + context.phase, password,
+            context.recipe.expected_tenant, context.recipe.login_url,
+            context.recipe.identity_url, "bearer_json", None, None,
+            hashlib.sha256(token.encode()).hexdigest(),
+            account_context=context,
+        )
+        with self._lock:
+            if lease.lease_id in self._sessions:
+                raise LeaseRpcDenied("Account lease context is already registered")
+            self._sessions[lease.lease_id] = session
+        return token
 
     def register(
         self, lease: Lease, *, mode: str, password: str, tenant: str,
@@ -104,10 +230,12 @@ class LeaseRpcAuthority:
                 or auth_mode not in {"bearer_json", "cookie_form"}):
             raise LeaseRpcDenied("Worker context is not explicitly supported")
         if auth_mode == "cookie_form":
-            if mode != "authenticated_discovery":
-                raise LeaseRpcDenied("Form context is limited to authenticated discovery")
+            if mode not in {"authenticated_discovery", "html_resource_capture"}:
+                raise LeaseRpcDenied("Form context is limited to discovery and HTML capture")
             try:
-                require_form_discovery_mission(
+                validator = (require_form_discovery_mission if mode == "authenticated_discovery"
+                             else require_form_html_mission)
+                validator(
                     self.policy, lease.ticket, login_url=login_url,
                     identity_url=identity_url, tenant=tenant,
                     password=password, recipe=form_recipe,
@@ -130,7 +258,7 @@ class LeaseRpcAuthority:
             self._assert_descriptor(lease, descriptor, password, tenant, login_url, identity_url)
         if mode == "html_resource_capture":
             self._assert_html_source(lease, html_source, password, tenant,
-                                     login_url, identity_url)
+                                     login_url, identity_url, auth_mode, form_recipe)
         token = secrets.token_urlsafe(32)
         session = _Session(
             lease, mode, password, tenant, login_url, identity_url, auth_mode,
@@ -234,12 +362,14 @@ class LeaseRpcAuthority:
     def _assert_html_source(
         self, lease: Lease, source: HtmlSourceRef | None,
         password: str, tenant: str, login_url: str, identity_url: str,
+        auth_mode: str, form_recipe: FormLoginRecipe | None,
     ) -> None:
         mission = lease.ticket.mission
         plan = AuthPlan(
             login_url=login_url, identity_url=identity_url,
             tenant_by_persona={mission.persona: tenant},
             password_for_persona=lambda _persona: password,
+            mode=auth_mode, form_recipe=form_recipe,
         )
         durable = self.store.route_validation_admission(mission.ticket_id)
         try:
@@ -416,6 +546,14 @@ class LeaseRpcAuthority:
                      "password": session.owner_auth[2]}
                     if session.owner_auth else None
                 ),
+                "account": (
+                    {
+                        "recipe": asdict(session.account_context.recipe),
+                        "phase": session.account_context.phase,
+                        "alias": session.account_context.alias,
+                        "otp": session.account_context.otp,
+                    } if session.account_context else None
+                ),
             }
         if operation == "reserve":
             if set(payload) != {"method", "url", "action", "reservation_key"}:
@@ -434,7 +572,13 @@ class LeaseRpcAuthority:
                 return {"grant": grant, "new": False}
             # Durable budget charge comes first. If grant issuance fails, the
             # reservation remains charged and cannot be replayed as free work.
-            new = self.store.reserve_requests(lease, 1, key)
+            if self.observed_read_verifier_floor:
+                new = self.store.reserve_requests(
+                    lease, 1, key,
+                    observed_read_verifier_floor=self.observed_read_verifier_floor,
+                )
+            else:
+                new = self.store.reserve_requests(lease, 1, key)
             if not new:
                 raise LeaseRpcDenied("Reservation exists without a live one-use grant")
             remaining = lease.expires_at_monotonic - time.monotonic()
@@ -456,10 +600,13 @@ class LeaseRpcAuthority:
             raw = base64.b64decode(payload["body_b64"], validate=True)
             if len(raw) > 1024 * 1024:
                 raise LeaseRpcDenied("Artifact exceeds one MiB")
+            if session.account_context is not None:
+                _validate_account_redaction(raw, session)
             digest = self.artifacts.put(raw)
+            redacted = session.account_context is not None
             self.store.record_artifact(
                 digest, len(raw), "application/json",
-                str((self.artifacts.objects / digest).absolute()), False,
+                str((self.artifacts.objects / digest).absolute()), redacted,
                 producer_lease=lease,
             )
             session.uploaded[digest] = len(raw)
@@ -473,7 +620,7 @@ class LeaseRpcAuthority:
             if (not isinstance(digest, str) or _DIGEST.fullmatch(digest) is None
                     or payload["byte_count"] != session.uploaded.get(digest)
                     or payload["content_type"] != "application/json"
-                    or payload["redacted"] is not False):
+                    or payload["redacted"] is not (session.account_context is not None)):
                 raise LeaseRpcDenied("Artifact was not produced by this lease")
             return {"accepted": True}
         if operation == "bootstrap_redacted_put":

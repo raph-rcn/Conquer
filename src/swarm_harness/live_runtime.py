@@ -230,6 +230,10 @@ def provision_local_live_runtime(
         stack.callback(close_bridge)
         authority = LeaseRpcAuthority(
             store, config.policy, proxy, artifacts, relay_journal=journal,
+            observed_read_verifier_floor=(
+                10 if type(config) is LiveEngagementConfig
+                and config.observed_json_read is not None else 0
+            ),
         )
         rpc = stack.enter_context(LeaseRpcServer(authority, host=_HOST_BIND, port=0))
         compose_env = {

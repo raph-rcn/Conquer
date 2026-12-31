@@ -24,18 +24,24 @@ from uuid import NAMESPACE_URL, uuid5
 
 from .auth_discovery import AuthPlan, DiscoveryBlocked, _safe_link, discovery_seed
 from .autonomous_html import AutonomousHtmlRouteController
+from .authz_assessment import ProtectedAccessExpectation
 from .contracts import EngagementPolicy
-from .coordination import FailureDisposition, Lease, RunSummary, WorkerResult
+from .coordination import (
+    FailureDisposition, Lease, RunState, RunSummary, WorkerResult, WorkerVerdict,
+)
 from .form_login import FormLoginRecipe
 from .html_discovery import html_seed
 from .isolated_coordination import (
     DockerComposeRpcLeaseWorker, IsolationUnavailable, run_isolated_coordinator,
 )
+from .isolated_verifier_controller import IsolatedObservedReadVerifier
 from .policy import PolicyBlocked, PolicyEnforcer, canonical_origin
 from .program_brief import (
     BriefGateDenied, ProgramProfile, load_trusted_skinclub_profile,
 )
 from .storage import PostgresStore, StoredTicket
+from .reactive_reads import ReactiveObservedReadPlanner
+from .verifier_followup import FollowupState, VerifierFollowupController
 
 
 _ENV_NAME = re.compile(r"[A-Z_][A-Z0-9_]{2,63}\Z")
@@ -127,6 +133,16 @@ class HtmlSeedRef:
 
 
 @dataclass(frozen=True, slots=True)
+class ObservedJsonReadRef:
+    """Explicit owner-only private-export pilot; no schema is inferred."""
+
+    owner_persona: str
+    attacker_persona: str
+    access_contract: ProtectedAccessExpectation
+    max_reads: int = 2
+
+
+@dataclass(frozen=True, slots=True)
 class LiveEngagementReview:
     """Controller-issued admission proof bound to one exact configuration."""
 
@@ -148,6 +164,7 @@ class LiveEngagementConfig:
     cleanup_rule: str = "no_persistent_test_changes"
     html_seeds: tuple[HtmlSeedRef, ...] = ()
     html_followup_prefixes: tuple[str, ...] = ()
+    observed_json_read: ObservedJsonReadRef | None = None
 
     def __post_init__(self) -> None:
         if (self.policy.engagement_contract_sha256 != self.config_sha256
@@ -160,14 +177,17 @@ class LiveEngagementConfig:
                 or not isinstance(self.program_brief, ProgramBriefRef)
                 or self.auth_mode not in {"bearer_json", "cookie_form"}
                 or (self.auth_mode == "cookie_form") != (self.form_recipe is not None)
-                or set(self.personas) != set(self.policy.allowed_personas)
+                or set(self.personas) != (
+                    set(self.policy.allowed_personas)
+                    - ({"unauthenticated"} if self.observed_json_read is not None else set())
+                )
                 or any(not isinstance(ref, PersonaCredentialRef)
                        or not isinstance(ref.password_env, str)
                        or _ENV_NAME.fullmatch(ref.password_env) is None
                        for ref in self.personas.values())):
             raise LiveConfigError("Live engagement contract is incomplete or internally inconsistent")
         if (not isinstance(self.html_seeds, tuple) or len(self.html_seeds) > 4
-                or (self.html_seeds and self.auth_mode != "bearer_json")
+                or (self.html_seeds and self.auth_mode not in {"bearer_json", "cookie_form"})
                 or any(type(seed) is not HtmlSeedRef
                        or seed.persona not in self.policy.allowed_personas
                        or not isinstance(seed.url, str)
@@ -175,9 +195,13 @@ class LiveEngagementConfig:
                 or len({(seed.persona, seed.url) for seed in self.html_seeds}) != len(self.html_seeds)
                 or (self.html_seeds and (
                     self.policy.max_tickets < len(self.policy.allowed_personas) + len(self.html_seeds) + 1
-                    or self.policy.max_requests < 2 * len(self.policy.allowed_personas)
-                    + 6 * len(self.html_seeds) + 4))):
-            raise LiveConfigError("HTML seeds need distinct Bearer routes and reserved run capacity")
+                    or self.policy.max_requests < (
+                        (3 if self.form_recipe and self.form_recipe.preflight_url else 2)
+                        * len(self.policy.allowed_personas)
+                        + (8 if self.form_recipe and self.form_recipe.preflight_url else 6)
+                        * len(self.html_seeds) + 4
+                    )))):
+            raise LiveConfigError("HTML seeds need distinct authenticated routes and reserved run capacity")
         if ((self.html_seeds and not self.html_followup_prefixes)
                 or (not self.html_seeds and self.html_followup_prefixes)
                 or not isinstance(self.html_followup_prefixes, tuple)
@@ -187,6 +211,25 @@ class LiveEngagementConfig:
                        or len(prefix) > 80 for prefix in self.html_followup_prefixes)
                 or len(set(self.html_followup_prefixes)) != len(self.html_followup_prefixes)):
             raise LiveConfigError("HTML follow-up needs narrow explicit path prefixes")
+        read = self.observed_json_read
+        if read is not None and (
+            type(read) is not ObservedJsonReadRef
+            or self.auth_mode != "bearer_json"
+            or "unauthenticated" not in self.policy.allowed_personas
+            or read.owner_persona not in self.personas
+            or read.attacker_persona not in self.personas
+            or read.owner_persona == read.attacker_persona
+            or self.personas[read.owner_persona].tenant
+                == self.personas[read.attacker_persona].tenant
+            or type(read.access_contract) is not ProtectedAccessExpectation
+            or not 1 <= read.max_reads <= 4
+            or self.policy.max_tickets < len(self.personas) + len(self.html_seeds) + 2
+            or self.policy.max_requests < 2 * len(self.personas) + 26
+        ):
+            raise LiveConfigError(
+                "Observed JSON read requires distinct Bearer personas, an explicit "
+                "owner-only private-export contract, and proof capacity"
+            )
         enforcer = PolicyEnforcer(self.policy)
         for prefix in self.html_followup_prefixes:
             try:
@@ -240,10 +283,12 @@ class LiveEngagementConfig:
         return tuple(seeds)
 
     def html_seed_tickets(self, plan: AuthPlan) -> tuple[StoredTicket, ...]:
-        """Only exact operator-supplied Bearer routes enter HTML capture mode."""
+        """Only exact operator-supplied authenticated routes enter HTML capture mode."""
 
-        if self.html_seeds and (plan.mode != "bearer_json" or plan.form_recipe is not None):
-            raise LiveConfigError("Isolated HTML capture requires explicit Bearer JSON auth")
+        if self.html_seeds and (
+            plan.mode != self.auth_mode or plan.form_recipe != self.form_recipe
+        ):
+            raise LiveConfigError("Isolated HTML capture requires the reviewed auth recipe")
         return tuple(html_seed(self.policy, plan, seed.persona, seed.url)
                      for seed in self.html_seeds)
 
@@ -261,7 +306,8 @@ def load_live_config(path: str | Path) -> LiveEngagementConfig:
     top = _object(document, "configuration", required={
         "version", "policy", "authentication", "cleanup", "program_brief",
     }, allowed={
-        "version", "policy", "authentication", "cleanup", "program_brief", "html_discovery",
+        "version", "policy", "authentication", "cleanup", "program_brief",
+        "html_discovery", "observed_json_read",
     })
     if type(top["version"]) is not int or top["version"] != 1:
         raise LiveConfigError("Unsupported live configuration version")
@@ -384,7 +430,7 @@ def load_live_config(path: str | Path) -> LiveEngagementConfig:
         except PolicyBlocked as exc:
             raise LiveConfigError("Authentication URL is outside pilot scope") from exc
     raw_personas = _object(auth["personas"], "authentication personas",
-                           required=set(personas))
+                           required=set(personas) - {"unauthenticated"})
     refs: dict[str, PersonaCredentialRef] = {}
     for persona, row in raw_personas.items():
         value = _object(row, f"persona {persona}", required={"tenant", "password_env"})
@@ -428,10 +474,36 @@ def load_live_config(path: str | Path) -> LiveEngagementConfig:
         html_followup_prefixes = _strings(
             html["allowed_followup_prefixes"], "allowed_followup_prefixes", minimum=1,
         )
+    observed_json_read = None
+    if "observed_json_read" in top:
+        read = _object(top["observed_json_read"], "observed_json_read", required={
+            "owner_persona", "attacker_persona", "authorization_source",
+            "href_relation", "resource_kind", "access_rule", "max_reads",
+        })
+        if (not all(isinstance(read[key], str) for key in (
+            "owner_persona", "attacker_persona", "authorization_source",
+            "href_relation", "resource_kind", "access_rule",
+        )) or any(ord(char) < 32 or ord(char) == 127
+                  for char in read["authorization_source"])):
+            raise LiveConfigError("Observed JSON read contract must be printable text")
+        try:
+            access_contract = ProtectedAccessExpectation(
+                source=read["authorization_source"],
+                href_relation=read["href_relation"],
+                resource_kind=read["resource_kind"],
+                access_rule=read["access_rule"],
+            )
+        except ValueError as exc:
+            raise LiveConfigError("Only the owner-only private-export proof schema is supported") from exc
+        observed_json_read = ObservedJsonReadRef(
+            read["owner_persona"], read["attacker_persona"],
+            access_contract, _integer(read["max_reads"], "max_reads"),
+        )
     return LiveEngagementConfig(
         policy, auth["mode"], auth["login_url"], auth["identity_url"],
         refs, recipe, config_digest, brief_ref,
         html_seeds=html_seeds, html_followup_prefixes=html_followup_prefixes,
+        observed_json_read=observed_json_read,
     )
 
 
@@ -512,6 +584,12 @@ async def run_prepared_engagement(
     if (worker.authority.relay_journal is None
             or worker.authority.proxy.digest_journal is not worker.authority.relay_journal):
         raise IsolationUnavailable("Reviewed live run requires relay-byte attestation")
+    if worker.authority.observed_read_verifier_floor != (
+        10 if config.observed_json_read is not None else 0
+    ):
+        raise IsolationUnavailable(
+            "Reviewed live run requires the exact observed-read proof allowance"
+        )
     if not isinstance(owner, str) or not 1 <= len(owner) <= 64:
         raise LiveConfigError("Run owner must be a bounded controller identity")
     PolicyEnforcer(config.policy).check_window()
@@ -528,8 +606,13 @@ async def run_prepared_engagement(
         raise LiveConfigError("Runtime persona credential is unavailable") from exc
     seeds = config.seed_tickets(plan)
     html_seeds = config.html_seed_tickets(plan)
-    if html_seeds and store.artifact_reader is None:
-        raise IsolationUnavailable("HTML route decisions require a controller artifact reader")
+    if (html_seeds or config.observed_json_read) and store.artifact_reader is None:
+        raise IsolationUnavailable("Evidence-derived decisions require a controller artifact reader")
+    if config.observed_json_read is not None and (
+        plan.mode != "bearer_json"
+        or worker.authority.artifacts.get != store.artifact_reader
+    ):
+        raise IsolationUnavailable("Observed read requires one controller-owned Bearer artifact source")
     for seed in seeds:
         if worker.modes.mode_for(seed.id) != "authenticated_discovery":
             raise IsolationUnavailable("A discovery seed lacks its admitted isolated handler")
@@ -542,6 +625,10 @@ async def run_prepared_engagement(
     admit_live_engagement(config, store, review=review)
     for seed in (*seeds, *html_seeds):
         store.admit_ticket(seed)
+    # Discovery child modes are reconstructed before the read planner scans
+    # ticket IDs. A candidate/verifier ticket is deliberately not a discovery
+    # source even if it is present in the same engagement after restart.
+    worker.modes.recover_from_store(store)
     try:
         controller = (AutonomousHtmlRouteController(
             store, store.artifact_reader, config.policy, plan, html_seeds,
@@ -554,14 +641,76 @@ async def run_prepared_engagement(
         # before its post-commit callback admitted the next exact read.
         await controller.reconcile()
 
+    planner = None
+    if config.observed_json_read is not None:
+        read = config.observed_json_read
+
+        def planner_mode(ticket_id: str) -> str:
+            try:
+                return worker.modes.mode_for(ticket_id)
+            except IsolationUnavailable:
+                # The planner joins only recovered discovery captures. The
+                # coordinator still rejects an unknown READY ticket before a
+                # lease; this fallback gives no worker authority.
+                return "other"
+
+        try:
+            planner = ReactiveObservedReadPlanner(
+                store, config.policy, plan, worker.authority.artifacts.get,
+                owner_persona=read.owner_persona,
+                owner_tenant=config.personas[read.owner_persona].tenant,
+                attacker_persona=read.attacker_persona,
+                attacker_tenant=config.personas[read.attacker_persona].tenant,
+                mode_for=planner_mode, register_read=worker.modes.admit_read,
+                max_reads=read.max_reads,
+                verifier_budget_floor=10,
+            )
+            await planner.reconcile()
+        except (ValueError, PolicyBlocked, DiscoveryBlocked) as exc:
+            raise IsolationUnavailable(
+                "Observed read planner cannot recover its accepted sources"
+            ) from exc
+
+    async def verify_selected_candidates() -> tuple[FollowupState, ...]:
+        if planner is None or config.observed_json_read is None or not planner.selected:
+            return ()
+        access = config.observed_json_read.access_contract
+        artifacts = worker.authority.artifacts
+        verifier = IsolatedObservedReadVerifier(
+            config.policy, plan, planner.selected, store, artifacts,
+            lambda digest: str(artifacts.objects / digest), access, worker,
+        )
+        outcomes = await VerifierFollowupController(
+            store, (verifier.registration(),), lease_seconds=90,
+        ).run_ready(limit=config.observed_json_read.max_reads)
+        return tuple(outcome.state for outcome in outcomes)
+
+    # A previous process may have committed a candidate and crashed before
+    # the verifier callback. Recover that proof before the ordinary coordinator
+    # sees a READY verifier ticket it is not allowed to execute.
+    pre_verification = await verify_selected_candidates()
+
     async def committed_result(lease: Lease, result: WorkerResult) -> None:
         if on_committed_result is not None:
             await on_committed_result(lease, result)
+        mode = worker.modes.mode_for(lease.ticket.id)
+        if (planner is not None and mode == "observed_read"
+                and result.verdict is WorkerVerdict.CANDIDATE):
+            # Proof takes priority over more discovery. Otherwise a run can
+            # consume the verifier's allowance while unrelated tickets drain.
+            await verify_selected_candidates()
         if controller is not None:
             if lease.ticket.id in controller.registered:
                 await controller.on_committed_result(lease, result)
             else:
                 await controller.on_peer_progress()
+        if planner is not None:
+            if mode in {
+                "authenticated_discovery", "observed_read",
+            }:
+                await planner.on_committed_result(lease, result)
+            else:
+                await planner.on_peer_progress()
 
     async def committed_failure(lease: Lease, disposition: FailureDisposition) -> None:
         if on_committed_failure is not None:
@@ -571,15 +720,31 @@ async def run_prepared_engagement(
                 await controller.on_committed_failure(lease, disposition)
             else:
                 await controller.on_peer_progress()
+        if planner is not None:
+            if disposition is FailureDisposition.INCOMPLETE:
+                await planner.on_committed_failure(lease, disposition)
+            else:
+                await planner.on_peer_progress()
 
     remaining = (config.policy.ends_at - datetime.now(timezone.utc)).total_seconds()
     if remaining <= 0:
         raise IsolationUnavailable("Engagement window ended before the worker launch")
-    return await run_isolated_coordinator(
+    summary = await run_isolated_coordinator(
         store, worker, owner=owner, max_workers=config.policy.max_concurrency,
         max_spend_usd=Decimal(str(config.policy.max_model_cost_usd)),
         max_processed_tickets=config.policy.max_tickets,
         deadline_seconds=min(remaining, 3600.0),
-        on_committed_result=committed_result if controller or on_committed_result else None,
-        on_committed_failure=committed_failure if controller or on_committed_failure else None,
+        on_committed_result=committed_result if controller or planner or on_committed_result else None,
+        on_committed_failure=committed_failure if controller or planner or on_committed_failure else None,
     )
+    post_verification = await verify_selected_candidates()
+    pending = (await asyncio.to_thread(
+        store.list_candidates_ready_for_verification, limit=9,
+    ) if planner is not None else ())
+    if (pending or any(state not in {FollowupState.VERIFIED, FollowupState.REJECTED}
+                       for state in (*pre_verification, *post_verification))):
+        return replace(
+            summary, state=RunState.INCOMPLETE,
+            reason="one or more isolated proof candidates remained unverified",
+        )
+    return summary

@@ -10,17 +10,20 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import hashlib
 from typing import Callable
 
 from .auth_discovery import AuthPlan, ObservedProtectedObject, derive_observed_objects
 from .authz_worker import build_observed_read_ticket
 from .contracts import EngagementPolicy, TicketStatus
+from .controller_decision_journal import ControllerDecisionJournal, RouteDecisionAttempt
 from .coordination import FailureDisposition, Lease, WorkerResult, WorkerVerdict
 from .decision_engine import (
     DecisionLimits, DecisionState, EvidenceOpportunity, EvidenceTier,
     OpportunityKind, TacticalDecisionEngine,
 )
-from .storage import PostgresStore
+from .policy import PolicyBlocked
+from .storage import BudgetExceeded, PostgresStore
 
 
 class ReactiveObservedReadPlanner:
@@ -41,8 +44,11 @@ class ReactiveObservedReadPlanner:
         register_read: Callable[[str, ObservedProtectedObject], None],
         max_reads: int = 4, discovery_allowance: int = 12,
         verifier_allowance: int = 10,
+        verifier_budget_floor: int = 0,
     ) -> None:
-        if not 1 <= max_reads <= 8 or discovery_allowance < 0 or verifier_allowance < 1:
+        if (not 1 <= max_reads <= 8 or discovery_allowance < 0 or verifier_allowance < 1
+                or type(verifier_budget_floor) is not int
+                or verifier_budget_floor not in {0, 10}):
             raise ValueError("Reactive read limits must be bounded")
         if (store.engagement_id != policy.engagement_id
                 or owner_persona not in policy.allowed_personas
@@ -57,10 +63,17 @@ class ReactiveObservedReadPlanner:
         self.max_reads = max_reads
         self.discovery_allowance = discovery_allowance
         self.verifier_allowance = verifier_allowance
+        self.verifier_budget_floor = verifier_budget_floor
         self.selected: dict[str, ObservedProtectedObject] = {}
         self.selected_routes: set[tuple[str, str, str, str]] = set()
         self.window_deferred = False
         self._lock = asyncio.Lock()
+        # Unit fakes exercise the decision policy. A real PostgreSQL controller
+        # always replays its durable admissions before a coordinator can lease.
+        self.journal = (ControllerDecisionJournal(
+            store, policy, strategy="observed_read_decision_v1",
+        ) if type(store) is PostgresStore else None)
+        self.recover_from_store()
 
     @staticmethod
     def _route(item: ObservedProtectedObject) -> tuple[str, str, str, str]:
@@ -69,21 +82,75 @@ class ReactiveObservedReadPlanner:
 
     @staticmethod
     def _opportunity_id(item: ObservedProtectedObject) -> str:
-        # Object IDs come from observed application JSON and may be long.
-        # Bound the label while the source capture digest keeps it distinct.
-        return f"{item.owner_object_id[:64]}:{item.owner_candidate_ref[:32]}"
+        # URLs and object IDs may be sensitive; journal only a stable digest.
+        return hashlib.sha256((
+            "observed-read-v1\0" + item.owner_persona + "\0"
+            + item.attacker_persona + "\0" + item.candidate_url + "\0"
+            + item.owner_candidate_ref
+        ).encode()).hexdigest()
+
+    def recover_from_store(self) -> None:
+        """Rebuild the mode registry from admitted tickets and accepted raw sources."""
+
+        if not hasattr(self.store, "observed_read_admissions"):
+            if type(self.store) is PostgresStore:
+                raise ValueError("durable observed read admission view is unavailable")
+            return
+        cursor = 0
+        while True:
+            page = self.store.observed_read_admissions(after_event_id=cursor, limit=64)
+            for record in page:
+                ticket = record["ticket"]
+                sources = record["source_evidence"]
+                if record.get("observed_read_verifier_floor", 0) != self.verifier_budget_floor:
+                    raise ValueError("recovered observed read proof floor differs from reviewed controller")
+                ids = tuple(sorted(sources))
+                descriptors = derive_observed_objects(
+                    self.store, self.artifact_reader, ids,
+                    owner_persona=self.owner_persona, owner_tenant=self.owner_tenant,
+                    attacker_persona=self.attacker_persona,
+                    attacker_tenant=self.attacker_tenant, policy=self.policy,
+                )
+                matches = [item for item in descriptors
+                           if build_observed_read_ticket(self.policy, self.plan, item) == ticket
+                           and {key: set(value) for key, value in self._source(item).items()}
+                           == {key: set(value) for key, value in sources.items()}]
+                if len(matches) != 1 or ticket.id in self.selected:
+                    raise ValueError("recovered observed read differs from unique accepted source")
+                item = matches[0]
+                if len(self.selected) >= self.max_reads:
+                    raise ValueError("recovered observed reads exceed controller fan-out")
+                try:
+                    self.register_read(ticket.id, item)
+                    if (type(self.store) is PostgresStore
+                            and self.mode_for(ticket.id) != "observed_read"):
+                        raise ValueError("recovered ticket has no observed-read mode")
+                except Exception as exc:
+                    self.store.stop("isolated read mode registration failed during recovery")
+                    raise RuntimeError("recovered read has no isolated mode; engagement stopped") from exc
+                self.selected[ticket.id] = item
+                self.selected_routes.add(self._route(item))
+                cursor = record["event_id"]
+            if len(page) < 64:
+                return
 
     def _ticket_ids(self) -> tuple[str, ...]:
-        # A bounded projection is intentional: truncation is an error, never
-        # a claim that the remaining application surface was covered.
+        # Only discovery results can establish the ownership join. Other
+        # admitted work must not consume this bounded source projection.
+        # Truncation remains an error, never implicit coverage credit.
         found: list[str] = []
         cursor = None
+        scanned = 0
         while True:
-            page = self.store.list_ticket_ids(after_ticket_id=cursor, limit=65)
-            found.extend(page)
+            page = self.store.list_ticket_ids(after_ticket_id=cursor, limit=128)
+            scanned += len(page)
+            found.extend(ticket_id for ticket_id in page
+                         if self.mode_for(ticket_id) == "authenticated_discovery")
             if len(found) > 64:
-                raise ValueError("Reactive read planning exceeded 64-ticket projection")
-            if len(page) < 65:
+                raise ValueError("Reactive read planning exceeded 64 discovery sources")
+            if scanned > 4096:
+                raise ValueError("Reactive read planning exceeded 4096 admitted ticket scan")
+            if len(page) < 128:
                 return tuple(found)
             cursor = page[-1]
 
@@ -95,6 +162,13 @@ class ReactiveObservedReadPlanner:
             item.attacker_object_ref, item.attacker_candidate_ref,
         )
         snapshot = self.store.planning_snapshot(item.source_ticket_ids, limit=200)
+        if (snapshot.engagement_id != self.policy.engagement_id
+                or snapshot.captures_truncated
+                or len(snapshot.tickets) != len(item.source_ticket_ids)
+                or any(ticket.status is not TicketStatus.OBSERVED
+                       or ticket.result_evidence_truncated
+                       for ticket in snapshot.tickets)):
+            raise ValueError("observed read source is incomplete or truncated")
         source: dict[str, tuple[str, ...]] = {}
         matched: set[str] = set()
         for ticket in snapshot.tickets:
@@ -126,6 +200,27 @@ class ReactiveObservedReadPlanner:
         if disposition is FailureDisposition.INCOMPLETE:
             await self._replan()
 
+    async def on_peer_progress(self) -> None:
+        """Recheck a deferred disjoint read after another mode has committed."""
+        await self._replan()
+
+    async def reconcile(self) -> None:
+        """Catch a missed post-commit callback after controller restart."""
+        await self._replan()
+
+    def _record(self, item: ObservedProtectedObject, state: str, reason: str) -> None:
+        if self.journal is None:
+            return
+        source = self._source(item)
+        matches = [ticket_id for ticket_id, refs in source.items()
+                   if item.owner_candidate_ref in refs]
+        if len(matches) != 1:
+            raise ValueError("read decision has no unique accepted owner capture")
+        self.journal.record_many((RouteDecisionAttempt(
+            matches[0], item.owner_candidate_ref, self._opportunity_id(item),
+            state, reason,
+        ),))
+
     async def _replan(self) -> None:
         async with self._lock:
             if await self.store.stop_requested():
@@ -145,6 +240,8 @@ class ReactiveObservedReadPlanner:
             } for ticket_id in self.selected):
                 return
             ids = await asyncio.to_thread(self._ticket_ids)
+            if not ids:
+                return
             descriptors = await asyncio.to_thread(
                 derive_observed_objects, self.store, self.artifact_reader, ids,
                 owner_persona=self.owner_persona, owner_tenant=self.owner_tenant,
@@ -155,27 +252,51 @@ class ReactiveObservedReadPlanner:
                          if self._route(item) not in self.selected_routes]
             # Always check current locks. A normal discovery callback can
             # arrive after an earlier failure and must not bypass quarantine.
-            available = [item for item in available if await asyncio.to_thread(
+            unlocked = []
+            for item in available:
+                if await asyncio.to_thread(
                     self.store.resource_locks_available,
                     (f"account:{item.attacker_persona}",
                      f"object:{item.owner_object_id}"),
-                )]
+                ):
+                    unlocked.append(item)
+                else:
+                    await asyncio.to_thread(self._record, item, "WAITING_LOCK", "resource_lock")
+            available = unlocked
             if not available:
                 return
             used, cap = await asyncio.to_thread(self.store.request_usage)
             pending = await asyncio.to_thread(
-                self.store.list_candidates_ready_for_verification, limit=8,
+                self.store.list_candidates_ready_for_verification, limit=9,
             )
+            if len(pending) > 8:
+                # The reserve cannot be computed from a truncated verifier
+                # backlog. An unrelated verifier may still make progress.
+                return
             unfinished = await self.store.list_unfinished()
             discovery_active = any(self.mode_for(ticket_id) == "authenticated_discovery"
                                    for ticket_id in unfinished)
             capacity = max(0, cap - used
                            - self.verifier_allowance * (1 + len(pending))
                            - (self.discovery_allowance if discovery_active else 0))
-            read_budget = build_observed_read_ticket(
-                self.policy, self.plan, available[0],
-            ).mission.request_budget
+            admitted_shapes = []
+            for item in available:
+                try:
+                    ticket_shape = build_observed_read_ticket(self.policy, self.plan, item)
+                except PolicyBlocked:
+                    await asyncio.to_thread(self._record, item, "OUT_OF_SCOPE", "policy_scope")
+                    continue
+                except ValueError:
+                    await asyncio.to_thread(self._record, item, "SOURCE_BLOCKED", "source_validation")
+                    continue
+                admitted_shapes.append((item, ticket_shape))
+            if not admitted_shapes:
+                return
+            available = [item for item, _ticket in admitted_shapes]
+            read_budget = admitted_shapes[0][1].mission.request_budget
             if capacity < read_budget:
+                for item in available:
+                    await asyncio.to_thread(self._record, item, "BUDGET", "request_budget")
                 return
             # Stable URL order is only a tie-breaker, never a vulnerability
             # assertion. The engine still records the selection factors.
@@ -201,19 +322,51 @@ class ReactiveObservedReadPlanner:
             ).decide(opportunities)
             by_id = {self._opportunity_id(item): item for item in available}
             for selection in decision.decisions:
+                item = by_id[selection.opportunity.opportunity_id]
+                reason_codes = {
+                    DecisionState.SELECTED: "in_scope",
+                    DecisionState.INFERRED_ONLY: "inferred_only",
+                    DecisionState.NO_PROTECTED_EFFECT: "no_protected_effect",
+                    DecisionState.UNSUPPORTED: "handler_unsupported",
+                    DecisionState.OUT_OF_SCOPE: "policy_scope",
+                    DecisionState.ALREADY_ATTEMPTED: "already_attempted",
+                    DecisionState.BUDGET: "request_budget",
+                    DecisionState.FANOUT: "fanout_cap",
+                }
+                await asyncio.to_thread(
+                    self._record, item, selection.state.value, reason_codes[selection.state],
+                )
                 if selection.state is not DecisionState.SELECTED:
                     continue
-                item = by_id[selection.opportunity.opportunity_id]
                 ticket = build_observed_read_ticket(self.policy, self.plan, item)
                 source = await asyncio.to_thread(self._source, item)
-                admitted = await asyncio.to_thread(
-                    self.store.admit_evidence_derived_ticket, ticket, source,
-                    decision=selection,
-                )
+                admission_options = {"decision": selection}
+                if self.verifier_budget_floor:
+                    admission_options["observed_read_verifier_floor"] = self.verifier_budget_floor
+                try:
+                    admitted = await asyncio.to_thread(
+                        self.store.admit_evidence_derived_ticket, ticket, source,
+                        **admission_options,
+                    )
+                except BudgetExceeded:
+                    # A reservation may win after the planner's capacity
+                    # snapshot. The admission transaction is authoritative.
+                    await asyncio.to_thread(
+                        self._record, item, "BUDGET", "request_budget",
+                    )
+                    return
                 if not admitted:
-                    raise ValueError("Reactive read ticket was already admitted without registry state")
+                    # A second controller may have won the same deterministic
+                    # admission. Rebuild from durable state before leasing.
+                    self.recover_from_store()
+                    if ticket.id not in self.selected:
+                        raise ValueError("read admission exists without recoverable registry state")
+                    return
                 try:
                     self.register_read(ticket.id, item)
+                    if (type(self.store) is PostgresStore
+                            and self.mode_for(ticket.id) != "observed_read"):
+                        raise ValueError("new ticket has no observed-read mode")
                 except Exception as exc:
                     # The DB admission cannot be rolled back across the
                     # process-local mode registry. Stop the engagement so no

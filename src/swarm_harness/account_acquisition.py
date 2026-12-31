@@ -8,6 +8,7 @@ This is a controller-owned integration slice, not a generic signup crawler.
 from __future__ import annotations
 
 import asyncio
+import base64
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -29,7 +30,10 @@ from uuid import NAMESPACE_URL, uuid5
 from .artifacts import ArtifactStore
 from .brokered_http import BrokeredAuthenticationError, BrokeredHttpAdapter, ExecutorFactory
 from .contracts import EngagementPolicy, MissionTicket, TicketStatus
-from .coordination import DynamicCoordinator, Lease, WorkerResult, WorkerVerdict, safe_failure_category
+from .coordination import (
+    DynamicCoordinator, Lease, Worker, WorkerResult, WorkerVerdict,
+    safe_failure_category,
+)
 from .mailbox_prerequisites import (
     ChallengeKind, ChallengeRequest, ChallengeStatus, MailChallengeController,
     MailboxBlocked, ManualReason, SecretReference,
@@ -43,6 +47,9 @@ from .workflow_capture import WorkflowRecorder
 
 
 _EMAIL = re.compile(r"([A-Za-z0-9._-]{1,64})@([A-Za-z0-9.-]{1,253})\Z")
+_ALIAS = re.compile(
+    r"[A-Za-z0-9._-]{1,64}\+[a-z][a-z0-9-]{1,20}[1-3]@[A-Za-z0-9.-]{1,253}\Z"
+)
 _TAG = re.compile(r"[a-z][a-z0-9-]{1,20}\Z")
 
 
@@ -103,6 +110,25 @@ class LocalRegistrationRecipe:
                 or (self.manual_gate is not None
                     and not isinstance(self.manual_gate, ManualReason))):
             raise ValueError("local JSON recipe needs four exact same-origin URLs")
+
+
+@dataclass(frozen=True, slots=True)
+class AccountRpcContext:
+    """One transient local account phase; mailbox and vault stay with the host."""
+
+    recipe: LocalRegistrationRecipe
+    phase: str
+    alias: str = field(repr=False)
+    otp: str = field(default="", repr=False)
+
+    def __post_init__(self) -> None:
+        if (self.phase not in {"register", "verify", "identity"}
+                or not isinstance(self.recipe, LocalRegistrationRecipe)
+                or self.recipe.manual_gate is not None
+                or _ALIAS.fullmatch(self.alias) is None
+                or (self.phase == "verify" and re.fullmatch(r"[0-9]{4,12}", self.otp) is None)
+                or (self.phase != "verify" and self.otp)):
+            raise ValueError("account RPC context needs one exact local phase")
 
 
 def assess_account_bootstrap(
@@ -393,16 +419,19 @@ class _PhaseWorker:
     def __init__(self, policy: EngagementPolicy, recipe: LocalRegistrationRecipe,
                  artifacts: ArtifactStore, store: PostgresStore, phase: str,
                  executor_for_lease: Callable[[Lease], ExecutorFactory],
-                 *, alias: str, password: str, otp: str = ""):
+                 *, expected_ticket: StoredTicket, alias: str, password: str,
+                 otp: str = "", isolated_transport: bool = False):
         self.enforcer = PolicyEnforcer(policy)
         self.recipe = recipe
         self.artifacts = artifacts
         self.store = store
         self.phase = phase
         self.executor_for_lease = executor_for_lease
+        self.expected_ticket = expected_ticket
         self.alias = alias
         self.password = password
         self.otp = otp
+        self.isolated_transport = isolated_transport
 
     async def execute(self, lease: Lease) -> WorkerResult:
         return await asyncio.to_thread(self._execute_sync, lease)
@@ -414,7 +443,8 @@ class _PhaseWorker:
                         "identity": self.recipe.identity_url}[self.phase]
         try:
             self.enforcer.check_ticket(mission)
-            if (mission.target_url != expected_url
+            if (lease.ticket != self.expected_ticket
+                    or mission.target_url != expected_url
                     or set(mission.permitted_tools) != {"proxied_http"}
                     or mission.request_allowlist != {
                         "register": (("POST", self.recipe.register_url),),
@@ -460,8 +490,14 @@ class _PhaseWorker:
             supplied_factory = self.executor_for_lease(lease)
             def strict_factory(enforcer, reserve_request, guard):
                 executor = supplied_factory(enforcer, reserve_request, guard)
-                if (not isinstance(executor, ProxiedHttpExecutor)
-                        or not executor.proxy.requires_grant):
+                if self.isolated_transport:
+                    # Loaded only inside the isolated worker. The local
+                    # controller path retains its exact strict-proxy check.
+                    from .isolated_rpc_worker import ReservedRelayExecutor
+                    if not isinstance(executor, ReservedRelayExecutor):
+                        raise PolicyBlocked("account step requires isolated RPC grants")
+                elif (not isinstance(executor, ProxiedHttpExecutor)
+                      or not executor.proxy.requires_grant):
                     raise PolicyBlocked("account step requires the strict grant relay")
                 return executor
             if self.phase == "identity":
@@ -545,6 +581,25 @@ class _PhaseWorker:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class _SelectedAccountTicketStore:
+    """Keep one account phase from leasing another persona's ready ticket."""
+
+    store: PostgresStore
+    ticket_id: str
+
+    async def list_ready(self):
+        return tuple(ticket for ticket in await self.store.list_ready()
+                     if ticket.id == self.ticket_id)
+
+    async def list_unfinished(self):
+        return tuple(ticket_id for ticket_id in await self.store.list_unfinished()
+                     if ticket_id == self.ticket_id)
+
+    def __getattr__(self, name: str):
+        return getattr(self.store, name)
+
+
 class LocalAccountAcquisition:
     """Controller sequence for one explicit local JSON registration recipe."""
 
@@ -553,8 +608,9 @@ class LocalAccountAcquisition:
                  mailbox: MailChallengeController, aliases: AliasLedger,
                  provenance: AccountProvenance, credentials: GeneratedCredentialVault,
                  resolve_secret: Callable[[SecretReference], str],
-                 executor_for_lease: Callable[[Lease], ExecutorFactory],
-                 *, sleep: Callable[[float], None] = time.sleep):
+                 executor_for_lease: Callable[[Lease], ExecutorFactory] | None = None,
+                 *, sleep: Callable[[float], None] = time.sleep,
+                 isolated_phase_worker: Callable[[StoredTicket, AccountRpcContext, str], Worker] | None = None):
         self.policy = policy
         self.recipe = recipe
         self.store = store
@@ -565,10 +621,27 @@ class LocalAccountAcquisition:
         self.credentials = credentials
         self.resolve_secret = resolve_secret
         self.executor_for_lease = executor_for_lease
+        self.isolated_phase_worker = isolated_phase_worker
         self.sleep = sleep
 
+    def _phase_worker(self, ticket: StoredTicket, phase: str, alias: str,
+                      password: str, otp: str = "") -> Worker:
+        context = AccountRpcContext(self.recipe, phase, alias, otp)
+        if self.isolated_phase_worker is not None:
+            return self.isolated_phase_worker(ticket, context, password)
+        if self.executor_for_lease is None:
+            raise ValueError("account phase has no strict executor")
+        return _PhaseWorker(
+            self.policy, self.recipe, self.artifacts, self.store, phase,
+            self.executor_for_lease, expected_ticket=ticket, alias=alias,
+            password=password, otp=otp,
+        )
+
     def _accepted_ref(self, ticket_id: str, action: str) -> str | None:
-        snapshot = self.store.planning_snapshot((ticket_id,), limit=50)
+        try:
+            snapshot = self.store.planning_snapshot((ticket_id,), limit=50)
+        except KeyError:
+            return None
         if snapshot.tickets[0].status is not TicketStatus.OBSERVED:
             return None
         refs = set(snapshot.tickets[0].result_evidence_ids)
@@ -576,7 +649,29 @@ class LocalAccountAcquisition:
                    if row.action_id == action and row.evidence_hash in refs]
         return matches[0] if len(matches) == 1 else None
 
-    def _run_ticket(self, ticket: StoredTicket, worker: _PhaseWorker,
+    def _status(self, ticket_id: str) -> TicketStatus | None:
+        try:
+            return self.store.ticket_status(ticket_id)
+        except KeyError:
+            return None
+
+    def _accepted_identity_ref(self, ticket_id: str, persona: str) -> str | None:
+        ref = self._accepted_ref(ticket_id, "fresh_identity_readback")
+        if ref is None:
+            return None
+        try:
+            captured = json.loads(self.artifacts.get(ref))
+            body = json.loads(base64.b64decode(captured["response_body_b64"], validate=True))
+            if (captured["method"] != "GET"
+                    or captured["url"] != self.recipe.identity_url
+                    or captured["status"] != 200
+                    or body != {"user": persona, "tenant": self.recipe.expected_tenant}):
+                return None
+        except (KeyError, OSError, TypeError, ValueError):
+            return None
+        return ref
+
+    def _run_ticket(self, ticket: StoredTicket, worker: Worker,
                     source_ticket: str | None = None, source_ref: str | None = None,
                     *, already_admitted: bool = False) -> None:
         if not already_admitted:
@@ -587,8 +682,11 @@ class LocalAccountAcquisition:
                 self.store.admit_evidence_derived_ticket(
                     ticket, {source_ticket: (source_ref,)},
                 )
+        if self.store.ticket_status(ticket.id) is not TicketStatus.READY:
+            return
         asyncio.run(DynamicCoordinator(
-            self.store, worker, owner="local-account-acquisition", max_workers=1,
+            _SelectedAccountTicketStore(self.store, ticket.id), worker,
+            owner="local-account-acquisition", max_workers=1,
             max_spend_usd=Decimal("0"), lease_seconds=60,
             heartbeat_interval_seconds=5, deadline_seconds=20,
             max_processed_tickets=1,
@@ -610,17 +708,19 @@ class LocalAccountAcquisition:
                     self.recipe.login_url, self.recipe.identity_url):
             enforcer.check_url(url)
         alias = self.aliases.reserve(self.policy.engagement_id, intent)
-        request = ChallengeRequest(
-            challenge_id=str(uuid5(NAMESPACE_URL,
-                                   f"account-mail:{self.policy.engagement_id}:{intent.persona}")),
-            engagement_id=self.policy.engagement_id, persona=intent.persona,
-            expected_recipient=alias,
-            allowed_sender_addresses=(self.recipe.sender_address,),
-            allowed_sender_domains=(self.recipe.sender_address.rsplit("@", 1)[1],),
-            action_origin=canonical_origin(self.recipe.verify_url),
-            action_path_prefixes=(urlsplit(self.recipe.verify_url).path,),
-            kind=ChallengeKind.OTP, issued_at=datetime.now(timezone.utc),
-        )
+
+        def challenge(issued_at: datetime) -> ChallengeRequest:
+            return ChallengeRequest(
+                challenge_id=str(uuid5(NAMESPACE_URL,
+                                       f"account-mail:{self.policy.engagement_id}:{intent.persona}")),
+                engagement_id=self.policy.engagement_id, persona=intent.persona,
+                expected_recipient=alias,
+                allowed_sender_addresses=(self.recipe.sender_address,),
+                allowed_sender_domains=(self.recipe.sender_address.rsplit("@", 1)[1],),
+                action_origin=canonical_origin(self.recipe.verify_url),
+                action_path_prefixes=(urlsplit(self.recipe.verify_url).path,),
+                kind=ChallengeKind.OTP, issued_at=issued_at,
+            )
 
         def finish(state: AccountState, reason: str, reg=None, verify=None,
                    identity=None, identity_ref=None,
@@ -632,64 +732,111 @@ class LocalAccountAcquisition:
             return result
 
         if self.recipe.manual_gate is not None:
-            self.mailbox.require_manual(request, self.recipe.manual_gate)
+            self.mailbox.require_manual(challenge(datetime.now(timezone.utc)),
+                                        self.recipe.manual_gate)
             return finish(AccountState.MANUAL_REQUIRED,
                           self.recipe.manual_gate.value.lower())
-        credential_ref = (intent.password_ref or self.credentials.issue(
-            self.policy.engagement_id, intent.persona,
-        ))
-        password = (self.credentials.resolve(credential_ref)
-                    if intent.password_ref is None else self.resolve_secret(credential_ref))
+        credential_ref = intent.password_ref
+        try:
+            credential_ref = credential_ref or self.credentials.issue(
+                self.policy.engagement_id, intent.persona,
+            )
+            password = (self.credentials.resolve(credential_ref)
+                        if intent.password_ref is None else self.resolve_secret(credential_ref))
+        except Exception:
+            return finish(AccountState.INCOMPLETE, "credential_unavailable",
+                          credential_ref=credential_ref)
         if not isinstance(password, str) or not password:
-            raise ValueError("account password secret reference is unavailable")
+            return finish(AccountState.INCOMPLETE, "credential_unavailable",
+                          credential_ref=credential_ref)
+        # Reconcile expired leases before reading phase status. PostgreSQL
+        # releases replay-safe identity work but quarantines uncertain
+        # registration or OTP mutations; this call dispatches no ticket.
+        asyncio.run(self.store.list_ready())
         reg = _ticket(self.policy, intent.persona, self.recipe.register_url,
                       "register", (), self.recipe)
-        self._run_ticket(reg, _PhaseWorker(
-            self.policy, self.recipe, self.artifacts, self.store, "register",
-            self.executor_for_lease, alias=alias, password=password,
-        ))
+        self._run_ticket(reg, self._phase_worker(reg, "register", alias, password))
         reg_ref = self._accepted_ref(reg.id, "register")
         if reg_ref is None:
-            return finish(AccountState.BLOCKED, "registration_not_observed", reg.id,
+            status = self._status(reg.id)
+            uncertain = status in {TicketStatus.READY, TicketStatus.LEASED,
+                                   TicketStatus.OBSERVED, TicketStatus.INCOMPLETE}
+            return finish(AccountState.INCOMPLETE if uncertain else AccountState.BLOCKED,
+                          "registration_uncertain" if uncertain else "registration_not_observed",
+                          reg.id,
                           credential_ref=credential_ref)
         try:
-            receipt = self.mailbox.collect(request)
-            for _ in range(request.max_polls - 1):
-                if receipt.status is not ChallengeStatus.NOT_FOUND:
-                    break
-                self.sleep(request.min_poll_interval_seconds)
-                receipt = self.mailbox.collect(request)
-        except MailboxBlocked:
-            return finish(AccountState.INCOMPLETE, "mail_read_blocked", reg.id,
-                          credential_ref=credential_ref)
-        if receipt.status is not ChallengeStatus.READY:
-            return finish(AccountState.INCOMPLETE,
-                          "mail_" + receipt.status.value.lower(), reg.id,
-                          credential_ref=credential_ref)
+            admitted_at = self.store.ticket_admitted_at(reg.id)
+        except ValueError:
+            return finish(AccountState.INCOMPLETE, "registration_admission_unavailable",
+                          reg.id, credential_ref=credential_ref)
         verify = _ticket(self.policy, intent.persona, self.recipe.verify_url,
                          "verify", (reg.id,), self.recipe)
-        self.store.admit_evidence_derived_ticket(verify, {reg.id: (reg_ref,)})
-        otp = self.mailbox.consume_for_controller(
-            receipt, engagement_id=self.policy.engagement_id,
-            persona=intent.persona, kind=ChallengeKind.OTP,
-        )
-        self._run_ticket(verify, _PhaseWorker(
-            self.policy, self.recipe, self.artifacts, self.store, "verify",
-            self.executor_for_lease, alias=alias, password=password, otp=otp,
-        ), reg.id, reg_ref, already_admitted=True)
         verify_ref = self._accepted_ref(verify.id, "verify")
         if verify_ref is None:
-            return finish(AccountState.BLOCKED, "verification_not_observed",
+            status = self._status(verify.id)
+            if status not in {None, TicketStatus.READY}:
+                uncertain = status in {TicketStatus.LEASED, TicketStatus.OBSERVED,
+                                       TicketStatus.INCOMPLETE}
+                return finish(AccountState.INCOMPLETE if uncertain else AccountState.BLOCKED,
+                              "verification_uncertain" if uncertain else "verification_not_observed",
+                              reg.id, verify.id, credential_ref=credential_ref)
+            request = challenge(admitted_at)
+            if self.mailbox.now() > (
+                request.issued_at + timedelta(seconds=request.max_age_seconds)
+            ):
+                return finish(AccountState.INCOMPLETE, "mail_challenge_window_expired",
+                              reg.id, credential_ref=credential_ref)
+            try:
+                receipt = self.mailbox.collect(request)
+                for _ in range(request.max_polls - 1):
+                    if receipt.status is not ChallengeStatus.NOT_FOUND:
+                        break
+                    self.sleep(request.min_poll_interval_seconds)
+                    receipt = self.mailbox.collect(request)
+            except MailboxBlocked:
+                return finish(AccountState.INCOMPLETE, "mail_read_blocked", reg.id,
+                              credential_ref=credential_ref)
+            if receipt.status is not ChallengeStatus.READY:
+                return finish(AccountState.INCOMPLETE,
+                              "mail_" + receipt.status.value.lower(), reg.id,
+                              credential_ref=credential_ref)
+            # Recheck the immutable source even when a prior process admitted
+            # the READY ticket before crashing. An existing ticket ID alone is
+            # not evidence that its registration basis still agrees.
+            self.store.admit_evidence_derived_ticket(verify, {reg.id: (reg_ref,)})
+            otp = self.mailbox.consume_for_controller(
+                receipt, engagement_id=self.policy.engagement_id,
+                persona=intent.persona, kind=ChallengeKind.OTP,
+            )
+            self._run_ticket(
+                verify, self._phase_worker(verify, "verify", alias, password, otp),
+                already_admitted=True,
+            )
+            verify_ref = self._accepted_ref(verify.id, "verify")
+        if verify_ref is None:
+            status = self._status(verify.id)
+            uncertain = status in {TicketStatus.READY, TicketStatus.LEASED,
+                                   TicketStatus.OBSERVED, TicketStatus.INCOMPLETE}
+            return finish(AccountState.INCOMPLETE if uncertain else AccountState.BLOCKED,
+                          "verification_uncertain" if uncertain else "verification_not_observed",
                           reg.id, verify.id, credential_ref=credential_ref)
         identity = _ticket(self.policy, intent.persona, self.recipe.identity_url,
                            "identity", (verify.id,), self.recipe)
-        self._run_ticket(identity, _PhaseWorker(
-            self.policy, self.recipe, self.artifacts, self.store, "identity",
-            self.executor_for_lease, alias=alias, password=password,
-        ), verify.id, verify_ref)
-        identity_ref = self._accepted_ref(identity.id, "fresh_identity_readback")
+        identity_ref = self._accepted_identity_ref(identity.id, intent.persona)
+        if identity_ref is None and self._status(identity.id) in {None, TicketStatus.READY}:
+            self._run_ticket(
+                identity, self._phase_worker(identity, "identity", alias, password),
+                verify.id, verify_ref,
+            )
+            identity_ref = self._accepted_identity_ref(identity.id, intent.persona)
         if identity_ref is None:
-            return finish(AccountState.BLOCKED, "identity_readback_not_observed",
+            status = self._status(identity.id)
+            uncertain = status in {TicketStatus.READY, TicketStatus.LEASED,
+                                   TicketStatus.OBSERVED, TicketStatus.INCOMPLETE}
+            return finish(AccountState.INCOMPLETE if uncertain else AccountState.BLOCKED,
+                          "identity_evidence_unavailable" if status is TicketStatus.OBSERVED
+                          else "identity_readback_not_observed",
                           reg.id, verify.id, identity.id,
                           credential_ref=credential_ref)
         return finish(AccountState.AUTHENTICATED, "fresh_identity_readback",

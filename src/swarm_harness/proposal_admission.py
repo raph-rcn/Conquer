@@ -25,6 +25,7 @@ from .storage import StoredTicket
 
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _LABEL = re.compile(r"[a-z][a-z0-9_]{0,47}\Z")
+_MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}\Z")
 DEFER_PROPOSAL = "defer"
 
 
@@ -120,6 +121,31 @@ class AdmittedProposal:
     reservation_key: str
     charged_usd: Decimal
 
+    def audit_bytes(self, summary_artifact_id: str,
+                    source_evidence_ids: tuple[str, ...]) -> bytes:
+        """Redacted, canonical outcome for the planner's accepted lease.
+
+        The provider's free-form text, raw response, prompt, and target URL
+        never enter this artifact. A child ID records controller admission
+        intent; only the later PostgreSQL result event commits the child.
+        """
+
+        if (_SHA256.fullmatch(summary_artifact_id) is None
+                or not source_evidence_ids
+                or any(_SHA256.fullmatch(ref) is None for ref in source_evidence_ids)):
+            raise ValueError("proposal audit needs bounded artifact identities")
+        return json.dumps({
+            "schema": "synthetic-model-decision-v1",
+            "state": "SELECTED" if self.child_ticket is not None else "DEFERRED",
+            "summary_artifact_id": summary_artifact_id,
+            "source_evidence_ids": source_evidence_ids,
+            "proposed_action": self.proposed_action,
+            "child_ticket_id": self.child_ticket.id if self.child_ticket is not None else None,
+            "model_id": self.model_id,
+            "reservation_key": self.reservation_key,
+            "charged_usd": str(self.charged_usd),
+        }, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+
 
 class ProposalBroker:
     def __init__(
@@ -184,10 +210,12 @@ class ProposalBroker:
             suggestion.proposed_action not in summary.permitted_proposals
             or suggestion.evidence_ids != (summary_artifact_id,)
             or result.reservation_key != reservation_key
-            or not result.model_id
+            or not isinstance(result.model_id, str)
+            or _MODEL_ID.fullmatch(result.model_id) is None
             or not isinstance(result.charged_usd, Decimal)
             or not result.charged_usd.is_finite()
             or result.charged_usd < 0
+            or result.charged_usd > lease.ticket.max_cost_usd
         ):
             raise ProposalRejected("provider result exceeds the admitted proposal or evidence")
         if suggestion.proposed_action == DEFER_PROPOSAL:

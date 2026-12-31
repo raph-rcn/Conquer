@@ -222,7 +222,7 @@ def test_live_config_is_secret_free_and_seeds_are_restart_stable(tmp_path: Path)
     assert config.program_brief.source_url == "https://example.test/authorized-program-brief"
 
 
-def test_live_html_seeds_are_exact_bearer_only_and_part_of_contract(tmp_path: Path) -> None:
+def test_live_html_seeds_are_exact_and_part_of_contract(tmp_path: Path) -> None:
     document = _document()
     home = "http://127.0.0.1:8000/home"
     document["html_discovery"] = {
@@ -263,10 +263,6 @@ def test_live_html_seeds_are_exact_bearer_only_and_part_of_contract(tmp_path: Pa
      "narrow"),
     (lambda data: data["html_discovery"].update(allowed_followup_prefixes=["/excluded/"]),
      "excluded"),
-    (lambda data: data["authentication"].update(mode="cookie_form", form_recipe={
-        "username_field": "username", "password_field": "password",
-        "session_cookie_name": "session_cookie",
-    }), "Bearer"),
 ])
 def test_live_html_contract_rejects_ambiguous_or_unisolated_seeds(
     tmp_path: Path, change, match: str,
@@ -279,6 +275,43 @@ def test_live_html_contract_rejects_ambiguous_or_unisolated_seeds(
     change(document)
     with pytest.raises(LiveConfigError, match=match):
         load_live_config(_write(tmp_path / "invalid-html.json", document))
+
+
+def test_live_html_form_seed_preserves_csrf_preflight_and_nonreplayable_lease(
+    tmp_path: Path,
+) -> None:
+    document = _document()
+    home = "http://127.0.0.1:8000/home"
+    preflight = "http://127.0.0.1:8000/sign-in/form"
+    login = "http://127.0.0.1:8000/sign-in"
+    document["authentication"].update(
+        mode="cookie_form", login_url=login,
+        form_recipe={
+            "username_field": "username", "password_field": "password",
+            "session_cookie_name": "session_cookie", "preflight_url": preflight,
+            "csrf_input_name": "csrf", "csrf_form_field": "csrf",
+            "preflight_cookie_name": "csrf_cookie",
+        },
+    )
+    document["html_discovery"] = {
+        "seeds": [{"persona": "owner", "url": home}],
+        "allowed_followup_prefixes": ["/api/", "/static/"],
+    }
+    config = load_live_config(_write(tmp_path / "form-html.json", document))
+    plan = config.auth_plan({
+        "PILOT_OWNER_PASSWORD": "private-synthetic-owner",
+        "PILOT_PEER_PASSWORD": "private-synthetic-peer",
+    })
+    seed, = config.html_seed_tickets(plan)
+    assert seed.max_attempts == 1 and seed.replay_safe is False
+    assert seed.mission.request_budget == 8
+    assert seed.mission.request_allowlist == (
+        ("GET", preflight), ("POST", login),
+        ("GET", config.identity_url), ("GET", home),
+    )
+    document["policy"]["max_requests"] = 17
+    with pytest.raises(LiveConfigError, match="reserved run capacity"):
+        load_live_config(_write(tmp_path / "underbudgeted-form-html.json", document))
 
 
 def test_explicit_form_recipe_keeps_preflight_within_admitted_methods(tmp_path: Path) -> None:

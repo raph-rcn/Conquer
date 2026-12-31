@@ -9,10 +9,12 @@ import hashlib
 import pytest
 
 from swarm_harness.contracts import EngagementPolicy, MissionTicket
-from swarm_harness.coordination import Lease
+from swarm_harness.coordination import Lease, safe_failure_category
 from swarm_harness.model_adapter import (
-    DuplicateModelCall, ModelCallResult, ModelSuggestion, ModelUsage,
+    DuplicateModelCall, ModelCallResult, ModelCallUncertain,
+    ModelOutputRejected, ModelSuggestion, ModelUsage,
 )
+from swarm_harness.model_wallet import WalletDenied
 from swarm_harness.policy import PolicyBlocked
 from swarm_harness.proposal_admission import (
     DEFER_PROPOSAL, PlanningSummary, ProposalBroker, ProposalRejected,
@@ -43,7 +45,9 @@ def context():
         request_budget=1,
         ticket_id="planner-ticket",
     )
-    lease = Lease(StoredTicket.from_mission(mission), "planner-lease-a", "planner", 1, 1000, None)
+    lease = Lease(StoredTicket.from_mission(
+        mission, max_cost_usd=Decimal("0.001"),
+    ), "planner-lease-a", "planner", 1, 1000, None)
     summary = PlanningSummary(
         "A controlled owner object and a distinct authorized persona were observed in a local fixture.",
         ("b" * 64, "c" * 64),
@@ -54,10 +58,13 @@ def context():
 
 
 class FakeProvider:
-    def __init__(self, *, action: str = "cross_persona_read", evidence_ids=None, fail=False):
+    def __init__(self, *, action: str = "cross_persona_read", evidence_ids=None,
+                 fail=False, cost=Decimal("0.00001000"), model_id="local-mock"):
         self.action = action
         self.evidence_ids = evidence_ids
         self.fail = fail
+        self.cost = cost
+        self.model_id = model_id
         self.calls: list[str] = []
 
     def suggest(self, lease, call, *, reservation_key=None):
@@ -75,8 +82,8 @@ class FakeProvider:
                 "A bounded next step is possible.", self.action,
                 self.evidence_ids if self.evidence_ids is not None else call.evidence_ids,
             ),
-            ModelUsage(60, 0, 15), Decimal("0.00001000"),
-            reservation_key, "local-mock", "mock-1",
+            ModelUsage(60, 0, 15), self.cost,
+            reservation_key, self.model_id, "mock-1",
         )
 
 
@@ -132,6 +139,11 @@ def test_synthetic_selection_yields_bounded_child_with_stable_reservation(contex
     assert proposal.evidence_ids == (digest,)
     assert proposal.proposed_action == "cross_persona_read"
     assert proposal.reservation_key == broker.reservation_key("planner-ticket", digest)
+    audit = proposal.audit_bytes(digest, summary.source_evidence_ids)
+    assert b"synthetic-model-decision-v1" in audit
+    assert b"bounded-child" in audit
+    assert b"owned-object" not in audit
+    assert b"A bounded next step is possible" not in audit
     later_lease = replace(lease, lease_id="planner-lease-retry", attempt=2)
     assert broker.reservation_key(later_lease.ticket.id, digest) == proposal.reservation_key
     with pytest.raises(DuplicateModelCall):
@@ -146,6 +158,20 @@ def test_defer_is_an_explicit_no_child_result(context):
     assert proposal.child_ticket is None
     assert proposal.proposed_action == DEFER_PROPOSAL
     assert proposal.evidence_ids == (digest,)
+    assert b'"state":"DEFERRED"' in proposal.audit_bytes(
+        digest, summary.source_evidence_ids,
+    )
+
+
+@pytest.mark.parametrize("provider", [
+    FakeProvider(cost=Decimal("0.002")),
+    FakeProvider(model_id="unsafe\nmodel"),
+])
+def test_provider_cannot_forge_cost_or_audit_identity(context, provider):
+    policy, lease, summary, digest = context
+    broker = make_broker(policy, lease, summary, digest, provider)
+    with pytest.raises(ProposalRejected, match="provider result"):
+        broker.plan(lease, summary, digest)
 
 
 @pytest.mark.parametrize("action,refs", [
@@ -252,3 +278,11 @@ def test_model_planner_lease_cannot_also_hold_http_or_mutation_capability(contex
     with pytest.raises(ProposalRejected, match="isolated model-only"):
         broker.plan(mixed, summary, digest)
     assert provider.calls == []
+
+
+def test_model_failures_keep_fixed_redacted_categories():
+    assert safe_failure_category(ModelOutputRejected("raw provider text")) == "ModelOutputRejected"
+    assert safe_failure_category(ModelCallUncertain("key", "secret")) == "ModelCallUncertain"
+    assert safe_failure_category(WalletDenied("private ledger path")) == "WalletDenied"
+    assert safe_failure_category(DuplicateModelCall("private key")) == "DuplicateModelCall"
+    assert safe_failure_category(ProposalRejected("private target URL")) == "ProposalRejected"

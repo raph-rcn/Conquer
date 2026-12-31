@@ -1,4 +1,4 @@
-"""Bounded, redacted decision events for the local HTML route controller.
+"""Bounded, redacted decision events for local evidence-derived controllers.
 
 The journal never stores a candidate URL or parser exception. An event records
 the exact accepted source-result event, immutable policy identity, and a fixed
@@ -54,11 +54,17 @@ class RouteDecisionAttempt:
 
 
 class ControllerDecisionJournal:
-    def __init__(self, store: PostgresStore, policy: EngagementPolicy) -> None:
+    def __init__(
+        self, store: PostgresStore, policy: EngagementPolicy, *,
+        strategy: str = "html_decision_journal_v2",
+    ) -> None:
         if type(store) is not PostgresStore or store.engagement_id != policy.engagement_id:
             raise ValueError("decision journal needs the admitted PostgreSQL engagement")
+        if strategy not in {"html_decision_journal_v2", "observed_read_decision_v1"}:
+            raise ValueError("unregistered controller decision strategy")
         self.store = store
         self.policy = policy
+        self.strategy = strategy
         self.policy_version, self.policy_hash = _policy_identity(policy.to_record())
 
     def record_many(self, attempts: tuple[RouteDecisionAttempt, ...]) -> int:
@@ -129,18 +135,19 @@ class ControllerDecisionJournal:
                               payload->>'reason_code' AS reason_code
                        FROM events WHERE engagement_id=%s
                          AND event_type='CONTROLLER_DECISION'
-                         AND payload->>'strategy'='html_decision_journal_v2'
+                         AND payload->>'strategy'=%s
                          AND payload->>'source_event_id'=%s
                          AND payload->>'opportunity_id'=%s
                        ORDER BY event_id DESC LIMIT 1""",
-                    (self.store.engagement_id, str(source_event_id),
+                    (self.store.engagement_id, self.strategy, str(source_event_id),
                      attempt.opportunity_id),
                 ).fetchone()
                 if (previous is not None and previous["state"] == attempt.state
                         and previous["reason_code"] == attempt.reason_code):
                     continue
                 canonical = json.dumps([
-                    "html-decision-v2", self.store.engagement_id, self.policy_hash,
+                    ("html-decision-v2" if self.strategy == "html_decision_journal_v2"
+                     else self.strategy), self.store.engagement_id, self.policy_hash,
                     source_event_id, attempt.source_ticket_id,
                     attempt.source_artifact_id, attempt.opportunity_id,
                     attempt.state, attempt.reason_code,
@@ -165,7 +172,7 @@ class ControllerDecisionJournal:
                             """INSERT INTO events(engagement_id,ticket_id,event_type,payload)
                                VALUES (%s,NULL,'CONTROLLER_DECISION_LIMIT',%s)""",
                             (self.store.engagement_id, Jsonb({
-                                "strategy": "html_decision_journal_v2",
+                                "strategy": self.strategy,
                                 "reason_code": "journal_limit",
                                 "policy_version": self.policy_version,
                                 "policy_sha256": self.policy_hash,
@@ -173,7 +180,7 @@ class ControllerDecisionJournal:
                         )
                     break
                 payload = {
-                    "strategy": "html_decision_journal_v2",
+                    "strategy": self.strategy,
                     "decision_key": key,
                     "opportunity_id": attempt.opportunity_id,
                     "state": attempt.state,

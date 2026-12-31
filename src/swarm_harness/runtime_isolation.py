@@ -18,12 +18,15 @@ import os
 from pathlib import Path
 import re
 import socket
+import ssl
 import subprocess
 import tempfile
 from threading import RLock, Thread
 import time
 from urllib.parse import urlsplit
 from uuid import NAMESPACE_URL, uuid5
+
+from cryptography import x509
 
 from .contracts import EngagementPolicy, MissionTicket
 from .coordination import Lease, WorkerResult, WorkerVerdict
@@ -40,6 +43,7 @@ from .storage import PostgresStore, StoredTicket, _mission_from_record, _policy_
 
 
 TARGET_URL = "http://target:8080"
+HTTPS_TARGET_URL = "https://target:8443"
 RELAY_URL = "http://relay:8081"
 ENGAGEMENT = "runtime-isolation-fixture"
 SCHEMA = "runtime_isolation"
@@ -47,6 +51,10 @@ EXCHANGE = Path("/exchange")
 SECRETS = Path("/run/fixture-secrets")
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 _GRANT = re.compile(r"[A-Za-z0-9_-]{43}\Z")
+
+
+def _https_fixture_enabled() -> bool:
+    return os.environ.get("RUNTIME_HTTPS_FIXTURE") == "1"
 
 
 def _fixture() -> dict[str, str]:
@@ -144,22 +152,37 @@ def run_target() -> None:
     state = LocalTargetState(credentials=TargetCredentials(**fixture))
     server = ThreadingHTTPServer(("0.0.0.0", 8080), _browser_handler(state))
     server.daemon_threads = True
+    https_server = None
+    https_thread = None
+    if _https_fixture_enabled():
+        https_server = ThreadingHTTPServer(("0.0.0.0", 8443), _browser_handler(state))
+        https_server.daemon_threads = True
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain("/run/target-tls/server.crt", "/run/target-tls/server.key")
+        https_server.socket = tls.wrap_socket(https_server.socket, server_side=True)
+        https_thread = Thread(target=https_server.serve_forever, daemon=True)
+        https_thread.start()
     print("RUNTIME_TARGET_READY", flush=True)
     try:
         server.serve_forever()
     finally:
         server.server_close()
+        if https_server is not None:
+            https_server.shutdown()
+            https_server.server_close()
+        if https_thread is not None:
+            https_thread.join(timeout=3)
 
 
 def _policy(target_ip: str) -> EngagementPolicy:
     return EngagementPolicy(
         engagement_id=ENGAGEMENT,
-        allowed_origins=(TARGET_URL,),
+        allowed_origins=(TARGET_URL, HTTPS_TARGET_URL) if _https_fixture_enabled() else (TARGET_URL,),
         allowed_personas=("bob", "browser"),
         allowed_actions=("authenticate", "read"),
         allowed_ip_networks=(f"{target_ip}/32",),
-        max_requests=10,
-        max_concurrency=2,
+        max_requests=13 if _https_fixture_enabled() else 10,
+        max_concurrency=3 if _https_fixture_enabled() else 2,
         allow_mutations=True,  # Only the exact fixture login POST is ticketed.
     )
 
@@ -191,6 +214,22 @@ def _browser_ticket() -> MissionTicket:
     )
 
 
+def _https_browser_ticket() -> MissionTicket:
+    return MissionTicket(
+        engagement_id=ENGAGEMENT, target_url=HTTPS_TARGET_URL + "/browser",
+        persona="browser", hypothesis="Render an exact HTTPS route through a bounded TLS proxy",
+        permitted_tools=("proxied_http",), permitted_actions=("read",),
+        expected_evidence=("browser_dom", "validated_tls", "direct_network_denial"),
+        success_criterion="only the admitted HTTPS page and script render through the relay",
+        stop_criterion="TLS, certificate, lease, policy, or route disagreement",
+        request_budget=3,
+        request_allowlist=tuple(("GET", HTTPS_TARGET_URL + path)
+                                for path in ("/browser", "/browser-asset.js")),
+        ticket_id=str(uuid5(NAMESPACE_URL, ENGAGEMENT + ":https-browser")),
+        idempotency_key=str(uuid5(NAMESPACE_URL, ENGAGEMENT + ":https-browser-key")),
+    )
+
+
 def _atomic_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".pending")
@@ -212,7 +251,10 @@ def run_relay() -> None:
     policy = _policy(target_ip)
     baseline = _baseline_ticket(policy)
     browser = _browser_ticket()
-    tickets = {item.ticket_id: item for item in (baseline, browser)}
+    named_tickets = {"baseline": baseline, "browser": browser}
+    if _https_fixture_enabled():
+        named_tickets["https_browser"] = _https_browser_ticket()
+    tickets = {item.ticket_id: item for item in named_tickets.values()}
     artifacts = _artifacts()
     store = PostgresStore(dsn, ENGAGEMENT, SCHEMA, artifact_reader=artifacts.get)
     store.admit_engagement(policy)
@@ -225,7 +267,7 @@ def run_relay() -> None:
     if any(lease is None for lease in leases.values()):
         raise RuntimeError("fixture lease admission failed: " + json.dumps({
             name: leases[ticket.ticket_id] is not None
-            for name, ticket in (("baseline", baseline), ("browser", browser))
+            for name, ticket in named_tickets.items()
         }, sort_keys=True))
     current = lambda ticket_id: store.current_lease_id(ticket_id, tickets.get(ticket_id))
     admission = lambda proposed: (
@@ -233,11 +275,13 @@ def run_relay() -> None:
         and leases[proposed.ticket_id] is not None
         and current(proposed.ticket_id) == leases[proposed.ticket_id].lease_id
     )
-    limits = EgressLimits(allowed_methods=("GET", "POST"), max_requests=10,
+    limits = EgressLimits(allowed_methods=("GET", "POST"), max_requests=policy.max_requests,
                           requests_per_second=100, burst=10)
+    tls_context = (ssl.create_default_context(cafile="/run/relay-ca/ca.crt")
+                   if _https_fixture_enabled() else None)
     with start_egress_proxy(
         policy, limits, strict_grants=True, ticket_admission=admission,
-        grant_active=current,
+        grant_active=current, tls_context=tls_context,
     ) as proxy:
         grants: dict[str, str] = {}
         for item in tickets.values():
@@ -252,7 +296,7 @@ def run_relay() -> None:
             "policy": policy.to_record(),
             "tickets": {name: {"mission": ticket.to_record(), "grant": grants[ticket.ticket_id],
                                 "lease_id": leases[ticket.ticket_id].lease_id}
-                        for name, ticket in (("baseline", baseline), ("browser", browser))},
+                        for name, ticket in named_tickets.items()},
         })
         bridge = _BridgeServer(("0.0.0.0", 8081), _bridge_type(proxy.url))
         thread = Thread(target=bridge.serve_forever, daemon=True)
@@ -263,7 +307,7 @@ def run_relay() -> None:
                 result_path = EXCHANGE / "result.json"
                 if result_path.exists():
                     result = json.loads(result_path.read_text())
-                    if set(result) != {"baseline", "browser"}:
+                    if set(result) != set(named_tickets):
                         raise RuntimeError("worker result shape disagreed")
                     observed = result["baseline"]
                     if observed["ticket_id"] != baseline.ticket_id or observed["verdict"] != "OBSERVED":
@@ -306,6 +350,29 @@ def run_relay() -> None:
                         browser.ticket_id, WorkerVerdict.OBSERVED, browser_digests,
                         detail="isolated real Chromium honored target script CSP",
                     )))
+                    https_artifacts = 0
+                    if _https_fixture_enabled():
+                        https_browser = named_tickets["https_browser"]
+                        https_result = result["https_browser"]
+                        if (https_result["ticket_id"] != https_browser.ticket_id
+                                or not https_result["passed"]
+                                or not https_result["direct_browser_denied"]
+                                or not https_result["untrusted_ca_denied"]):
+                            raise RuntimeError("HTTPS browser boundary checks did not pass")
+                        https_digest = https_result["dom_sha256"]
+                        if not isinstance(https_digest, str) or _DIGEST.fullmatch(https_digest) is None:
+                            raise RuntimeError("invalid HTTPS browser artifact reference")
+                        https_dom = artifacts.get(https_digest)
+                        store.record_artifact(
+                            https_digest, len(https_dom), "text/html",
+                            str((artifacts.objects / https_digest).absolute()), False,
+                            producer_lease=leases[https_browser.ticket_id],
+                        )
+                        asyncio.run(store.record_result(leases[https_browser.ticket_id], WorkerResult(
+                            https_browser.ticket_id, WorkerVerdict.OBSERVED, (https_digest,),
+                            detail="isolated Chromium HTTPS route passed the pinned relay",
+                        )))
+                        https_artifacts = 1
                     before_revocation_requests = proxy.request_count
                     before_revocation_decisions = len(proxy.decisions)
                     if store.current_lease_id(browser.ticket_id, browser) is not None:
@@ -313,7 +380,11 @@ def run_relay() -> None:
                     _atomic_json(EXCHANGE / "ack.json", {
                         "baseline_status": store.ticket_status(baseline.ticket_id).value,
                         "browser_status": store.ticket_status(browser.ticket_id).value,
-                        "artifact_count": len(observed["evidence_ids"]) + len(browser_digests),
+                        "artifact_count": len(observed["evidence_ids"]) + len(browser_digests)
+                                          + https_artifacts,
+                        "https_browser_status": (store.ticket_status(
+                            named_tickets["https_browser"].ticket_id).value
+                            if _https_fixture_enabled() else None),
                         "forwarded": proxy.request_count,
                         "decisions": [asdict(item) for item in proxy.decisions],
                     })
@@ -353,9 +424,15 @@ def _manifest() -> dict:
         try:
             payload = json.loads((EXCHANGE / "manifest.json").read_text())
             policy = _policy_from_record(payload["policy"])
-            if policy.engagement_id != ENGAGEMENT or policy.allowed_origins != (TARGET_URL,):
+            expected_origins = ((TARGET_URL, HTTPS_TARGET_URL) if _https_fixture_enabled()
+                                else (TARGET_URL,))
+            if policy.engagement_id != ENGAGEMENT or policy.allowed_origins != expected_origins:
                 raise RuntimeError("unexpected isolation policy")
-            for name in ("baseline", "browser"):
+            expected_tickets = (("baseline", "browser", "https_browser")
+                                if _https_fixture_enabled() else ("baseline", "browser"))
+            if set(payload["tickets"]) != set(expected_tickets):
+                raise RuntimeError("relay published an unexpected ticket mode")
+            for name in expected_tickets:
                 entry = payload["tickets"][name]
                 if _GRANT.fullmatch(entry["grant"]) is None or not entry["lease_id"]:
                     raise RuntimeError("invalid ticket capability")
@@ -376,11 +453,15 @@ def _negative_network_checks(policy: EngagementPolicy) -> dict[str, bool]:
         except OSError:
             checks["dns_" + name] = True
     target_ip = policy.allowed_ip_networks[0].split("/", 1)[0]
-    for name, host, port in (
+    probes = [
         ("target_name", "target", 8080), ("target_ip", target_ip, 8080),
         ("public", "1.1.1.1", 80),
         ("host", "host.docker.internal", int(os.environ.get("RUNTIME_HOST_PROBE_PORT", "0"))),
-    ):
+    ]
+    if _https_fixture_enabled():
+        probes.extend((("https_target_name", "target", 8443),
+                       ("https_target_ip", target_ip, 8443)))
+    for name, host, port in probes:
         try:
             with socket.create_connection((host, port), timeout=0.3):
                 checks["socket_" + name] = False
@@ -530,6 +611,193 @@ class _BrowserProxy(BaseHTTPRequestHandler):
             connection.close()
 
 
+class _HttpsBrowserProxy(_BrowserProxy):
+    """Terminate one exact Chromium CONNECT and replay inner GETs via the relay.
+
+    The proxy never tunnels opaque bytes to the target. It presents a
+    fixture-only leaf certificate to Chromium, then reconstructs an exact
+    HTTPS URL for the policy/lease-bound relay. The relay separately validates
+    the target's certificate and hostname.
+    """
+
+    connect_authority = "target:8443"
+    tls_context: ssl.SSLContext | None = None
+
+    def do_CONNECT(self) -> None:  # noqa: N802
+        self._count("connect_attempted")
+        hosts = self.headers.get_all("Host") or []
+        if (self.path != self.connect_authority
+                or hosts != [self.connect_authority]
+                or self.headers.get_all("Content-Length")
+                or self.headers.get_all("Transfer-Encoding")
+                or self.tls_context is None):
+            self._count("connect_denied")
+            self._send(403, b"CONNECT_ORIGIN_DENIED")
+            return
+        self.send_response(200, "Connection Established")
+        self.end_headers()
+        self.wfile.flush()
+        try:
+            wrapped = self.tls_context.wrap_socket(self.connection, server_side=True)
+        except (OSError, ssl.SSLError):
+            self.close_connection = True
+            return
+        self.connection = wrapped
+        self.rfile = wrapped.makefile("rb", self.rbufsize)
+        self.wfile = wrapped.makefile("wb", self.wbufsize)
+        self._inside_tunnel = True
+        self._count("connect_accepted")
+        self.close_connection = False
+
+    def do_GET(self) -> None:  # noqa: N802
+        if not getattr(self, "_inside_tunnel", False) or not self.path.startswith("/"):
+            self._count("tunnel_request_denied")
+            self._send(403, b"HTTPS_TUNNEL_REQUIRED")
+            return
+        self.path = "https://" + self.connect_authority + self.path
+        super().do_GET()
+
+
+def _assert_browser_leaf(cert_path: str) -> None:
+    certificate = x509.load_pem_x509_certificate(Path(cert_path).read_bytes())
+    try:
+        names = certificate.extensions.get_extension_for_class(
+            x509.SubjectAlternativeName,
+        ).value.get_values_for_type(x509.DNSName)
+        constraints = certificate.extensions.get_extension_for_class(
+            x509.BasicConstraints,
+        ).value
+    except x509.ExtensionNotFound as exc:
+        raise RuntimeError("HTTPS browser leaf lacks its exact certificate constraints") from exc
+    now = datetime.now(timezone.utc)
+    if (names != ["target"] or constraints.ca
+            or not certificate.not_valid_before_utc <= now <= certificate.not_valid_after_utc):
+        raise RuntimeError("HTTPS browser leaf differs from the exact fixture origin")
+
+
+def _run_https_browser(ticket: MissionTicket, grant: str,
+                       artifacts: SecureArtifactStore) -> dict[str, object]:
+    leaf_cert = "/run/browser-tls/proxy.crt"
+    leaf_key = "/run/browser-tls/proxy.key"
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(leaf_cert, leaf_key)
+    handler = type("TicketHttpsBrowserProxy", (_HttpsBrowserProxy,), {
+        "relay_grant": grant,
+        "allowed": frozenset(url for method, url in ticket.request_allowlist if method == "GET"),
+        "tls_context": tls,
+        "counters": {},
+        "counter_lock": RLock(),
+    })
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    port = server.server_address[1]
+    _assert_browser_leaf(leaf_cert)
+
+    def command(profile: str, *, proxy: bool) -> list[str]:
+        args = [
+            "chromium", "--headless", "--no-sandbox", "--disable-gpu",
+            "--disable-dev-shm-usage", "--disable-background-networking",
+            "--no-first-run", "--no-default-browser-check", "--disable-extensions",
+            f"--user-data-dir={profile}", "--virtual-time-budget=2000", "--dump-dom",
+        ]
+        if proxy:
+            args.extend((f"--proxy-server=http://127.0.0.1:{port}",
+                         "--proxy-bypass-list=<-loopback>"))
+        else:
+            args.append("--no-proxy-server")
+        args.append(HTTPS_TARGET_URL + "/browser")
+        return args
+
+    def trust_fixture_ca() -> None:
+        # Chromium's Linux NSS store is separate from --user-data-dir. The
+        # non-root worker has a private HOME on /tmp tmpfs. Chromium prefers
+        # this legacy NSS path when present, including with XDG defaults.
+        nss = Path.home() / ".pki" / "nssdb"
+        nss.mkdir(mode=0o700, parents=True)
+        database = "sql:" + str(nss)
+        subprocess.run(
+            ["certutil", "-N", "--empty-password", "-d", database],
+            check=True, capture_output=True, timeout=10,
+        )
+        subprocess.run(
+            ["certutil", "-A", "-d", database, "-n", "disposable-browser-proxy",
+             "-t", "C,,", "-i", "/run/browser-tls/proxy-ca.crt"],
+            check=True, capture_output=True, timeout=10,
+        )
+
+    def revoke_fixture_ca() -> None:
+        subprocess.run(
+            ["certutil", "-D", "-d", "sql:" + str(Path.home() / ".pki" / "nssdb"),
+             "-n", "disposable-browser-proxy"],
+            check=True, capture_output=True, timeout=10,
+        )
+
+    try:
+        wrong_connect, _ = _raw_proxy_control(
+            port, b"CONNECT unlisted.invalid:443 HTTP/1.1\r\n"
+                  b"Host: unlisted.invalid:443\r\n\r\n",
+        )
+        cleartext_get, _ = _raw_proxy_control(
+            port, (f"GET {HTTPS_TARGET_URL}/browser HTTP/1.1\r\n"
+                   "Host: target:8443\r\n\r\n").encode(),
+        )
+        if (wrong_connect, cleartext_get) != (403, 403):
+            raise RuntimeError("HTTPS browser proxy accepted an opaque or cleartext bypass")
+        with tempfile.TemporaryDirectory(prefix="swarm-https-chromium-") as temp:
+            trust_fixture_ca()
+            positive = subprocess.run(
+                command(temp + "/positive", proxy=True),
+                capture_output=True, timeout=30, text=True,
+            )
+            dom = positive.stdout
+            if (positive.returncode != 0 or 'data-good="yes"' not in dom
+                    or 'data-bad="no"' not in dom):
+                raise RuntimeError(
+                    "HTTPS Chromium did not render the admitted relay response "
+                    f"(code={positive.returncode}, "
+                    f"connects={handler.counters.get('connect_accepted', 0)}, "
+                    f"forwarded={handler.counters.get('forwarded', 0)}, "
+                    f"page_prefix={dom[:160]!r})"
+                )
+            if handler.counters.get("forwarded") != 2:
+                raise RuntimeError("HTTPS page and script did not each pass the exact relay")
+            revoke_fixture_ca()
+            before_untrusted = handler.counters.get("forwarded", 0)
+            before_untrusted_connects = handler.counters.get("connect_attempted", 0)
+            untrusted = subprocess.run(
+                command(temp + "/untrusted-ca", proxy=True),
+                capture_output=True, timeout=30, text=True,
+            )
+            untrusted_ca_denied = (
+                'data-good="yes"' not in untrusted.stdout
+                and handler.counters.get("connect_attempted", 0) > before_untrusted_connects
+                and handler.counters.get("forwarded", 0) == before_untrusted
+            )
+            direct = subprocess.run(
+                command(temp + "/direct", proxy=False),
+                capture_output=True, timeout=20, text=True,
+            )
+            direct_denied = 'data-good="yes"' not in direct.stdout
+        if not untrusted_ca_denied or not direct_denied:
+            raise RuntimeError(
+                "HTTPS browser certificate or network control failed "
+                f"(untrusted_ca_denied={untrusted_ca_denied}, "
+                f"direct_denied={direct_denied}, "
+                f"negative_connects={handler.counters.get('connect_attempted', 0) - before_untrusted_connects}, "
+                f"negative_forwards={handler.counters.get('forwarded', 0) - before_untrusted})"
+            )
+        digest = artifacts.put(dom.encode())
+        return {
+            "ticket_id": ticket.ticket_id, "passed": True, "dom_sha256": digest,
+            "untrusted_ca_denied": True, "direct_browser_denied": True,
+            "proxy_controls": dict(handler.counters),
+        }
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def _raw_proxy_control(port: int, request: bytes) -> tuple[int, bytes]:
     with socket.create_connection(("127.0.0.1", port), timeout=3) as sock:
         sock.sendall(request)
@@ -666,6 +934,10 @@ def _run_browser_after_lease(ticket: MissionTicket, grant: str) -> dict[str, obj
 
 
 def run_worker() -> None:
+    if _https_fixture_enabled() and (
+        os.geteuid() == 0 or Path.home() != Path("/tmp/runtime-browser-home")
+    ):
+        raise RuntimeError("HTTPS fixture worker requires its non-root private home")
     manifest = _manifest()
     policy = _policy_from_record(manifest["policy"])
     baseline_entry = manifest["tickets"]["baseline"]
@@ -674,6 +946,11 @@ def run_worker() -> None:
     browser = _mission_from_record(browser_entry["mission"])
     if baseline != _baseline_ticket(policy) or browser != _browser_ticket():
         raise RuntimeError("relay capability differs from local fixture contract")
+    https_entry = manifest["tickets"].get("https_browser")
+    https_browser = (_mission_from_record(https_entry["mission"])
+                     if https_entry is not None else None)
+    if _https_fixture_enabled() and https_browser != _https_browser_ticket():
+        raise RuntimeError("HTTPS relay capability differs from local fixture contract")
     network_checks = _negative_network_checks(policy)
     local_reservations: set[tuple[str, str]] = set()
 
@@ -706,6 +983,8 @@ def run_worker() -> None:
     if local_reservations != set(baseline.request_allowlist):
         raise RuntimeError("real worker did not exercise every admitted exchange")
     browser_result = _run_browser(browser, browser_entry["grant"], artifacts)
+    https_result = (_run_https_browser(https_browser, https_entry["grant"], artifacts)
+                    if https_browser is not None and https_entry is not None else None)
     # A separately ticketed redirect is returned as a block, not followed.
     redirect_executor = RemoteRelayExecutor(
         PolicyEnforcer(policy), RELAY_URL, browser_entry["grant"],
@@ -719,12 +998,15 @@ def run_worker() -> None:
         browser_result["redirect_denied"] = True
     else:
         raise RuntimeError("redirect was followed or accepted")
-    _atomic_json(EXCHANGE / "result.json", {
+    completed = {
         "baseline": {"ticket_id": baseline_result.ticket_id,
                      "verdict": baseline_result.verdict.value,
                      "evidence_ids": list(baseline_result.evidence_ids)},
         "browser": browser_result,
-    })
+    }
+    if https_result is not None:
+        completed["https_browser"] = https_result
+    _atomic_json(EXCHANGE / "result.json", completed)
     for _ in range(100):
         try:
             ack = json.loads((EXCHANGE / "ack.json").read_text())
@@ -733,6 +1015,8 @@ def run_worker() -> None:
             continue
         if ack["baseline_status"] != "OBSERVED" or ack["browser_status"] != "OBSERVED":
             raise RuntimeError("controller did not commit observed results")
+        if _https_fixture_enabled() and ack["https_browser_status"] != "OBSERVED":
+            raise RuntimeError("controller did not commit the HTTPS browser result")
         revoked_control = _run_browser_after_lease(browser, browser_entry["grant"])
         _atomic_json(EXCHANGE / "revoked-browser.json", revoked_control)
         for _ in range(100):
@@ -746,7 +1030,7 @@ def run_worker() -> None:
             break
         else:
             raise RuntimeError("controller did not acknowledge the revoked browser probe")
-        print("RUNTIME_ISOLATION_RESULT " + json.dumps({
+        marker = {
             "fixture_only": True, "real_worker": True, "real_browser": True,
             "network_checks": network_checks,
             "browser_controls": browser_result["proxy_controls"],
@@ -758,7 +1042,17 @@ def run_worker() -> None:
             "postcommit_upstream_requests_unchanged": revoked_ack["upstream_requests_unchanged"],
             "artifact_count": ack["artifact_count"],
             "statuses": [ack["baseline_status"], ack["browser_status"]],
-        }, sort_keys=True), flush=True)
+        }
+        if https_result is not None:
+            marker.update({
+                "https_browser": True,
+                "worker_non_root": os.geteuid() != 0,
+                "https_proxy_controls": https_result["proxy_controls"],
+                "https_untrusted_ca_denied": https_result["untrusted_ca_denied"],
+                "https_direct_browser_denied": https_result["direct_browser_denied"],
+                "https_browser_status": ack["https_browser_status"],
+            })
+        print("RUNTIME_ISOLATION_RESULT " + json.dumps(marker, sort_keys=True), flush=True)
         return
     raise RuntimeError("controller did not acknowledge durable worker result")
 

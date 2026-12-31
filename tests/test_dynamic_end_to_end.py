@@ -21,6 +21,7 @@ from swarm_harness.local_planner import LocalPersonaBaselineWorker
 from swarm_harness.local_target import LocalTargetState
 from swarm_harness.model_adapter import ModelCallResult, ModelSuggestion, ModelUsage
 from swarm_harness.policy import PolicyBlocked
+from swarm_harness.proposal_admission import ProposalBroker
 from swarm_harness.proxied_http import ProxiedHttpExecutor
 from swarm_harness.secure_artifacts import SecureArtifactStore
 from swarm_harness.storage import PostgresStore, StoredTicket
@@ -82,12 +83,28 @@ def test_mapping_dynamically_spawns_authz_hunt_and_independent_proof(
         child_lease = next(i for i, event in enumerate(events) if event["event_type"] == "LEASE_ACQUIRED" and event["ticket_id"] == result.hunt_ticket_id)
         assert max(mapping_result, baseline_result) < planner_lease < child_admission < planner_result < child_lease
         summary_refs = events[planner_result]["payload"]["evidence_ids"]
-        assert len(summary_refs) == 1
+        assert len(summary_refs) == 2
         planning_bytes = evidence.get(summary_refs[0])
         planning_summary = json.loads(planning_bytes)
         assert planning_summary["schema"] == "synthetic-planning-summary-v1"
         assert len(planning_summary["source_evidence_ids"]) == 4
         assert b"Bearer " not in planning_bytes and b"secret" not in planning_bytes
+        decision_bytes = evidence.get(summary_refs[1])
+        decision = json.loads(decision_bytes)
+        assert decision == {
+            "schema": "synthetic-model-decision-v1",
+            "state": "SELECTED",
+            "summary_artifact_id": summary_refs[0],
+            "source_evidence_ids": planning_summary["source_evidence_ids"],
+            "proposed_action": "test_cross_tenant_read",
+            "child_ticket_id": result.hunt_ticket_id,
+            "model_id": "deterministic-local-proposal",
+            "reservation_key": ProposalBroker.reservation_key(
+                result.planner_ticket_id, summary_refs[0],
+            ),
+            "charged_usd": "0",
+        }
+        assert b"Bearer " not in decision_bytes and b"secret" not in decision_bytes
         assert events[child_admission]["payload"]["proposer_ticket_id"] == result.planner_ticket_id
         assert events[child_admission]["payload"]["source_evidence_ids"] == summary_refs
         first_result = min(mapping_result, baseline_result)

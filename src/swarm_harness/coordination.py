@@ -60,6 +60,23 @@ def safe_failure_category(exc: BaseException) -> str:
         return "PolicyBlocked"
     if isinstance(exc, SessionError):
         return "SessionError"
+    # Import at call time: the model adapter uses Lease from this module.
+    # These are controller-owned classes, so their fixed labels are safe to
+    # persist without exposing provider response text or arbitrary class names.
+    from .model_adapter import DuplicateModelCall, ModelCallUncertain, ModelOutputRejected
+    from .model_wallet import WalletDenied
+    from .proposal_admission import ProposalRejected
+
+    if isinstance(exc, ModelCallUncertain):
+        return "ModelCallUncertain"
+    if isinstance(exc, ModelOutputRejected):
+        return "ModelOutputRejected"
+    if isinstance(exc, WalletDenied):
+        return "WalletDenied"
+    if isinstance(exc, DuplicateModelCall):
+        return "DuplicateModelCall"
+    if isinstance(exc, ProposalRejected):
+        return "ProposalRejected"
     if isinstance(exc, asyncio.CancelledError):
         return "CancelledError"
     if isinstance(exc, TimeoutError):

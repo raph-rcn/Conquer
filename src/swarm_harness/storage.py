@@ -480,6 +480,7 @@ class PostgresStore:
     def admit_evidence_derived_ticket(
         self, ticket: StoredTicket, source_evidence: Mapping[str, Sequence[str]],
         *, decision: WorkDecision | None = None,
+        observed_read_verifier_floor: int = 0,
     ) -> bool:
         """Admit controller-selected work only from completed observed leases.
 
@@ -490,6 +491,9 @@ class PostgresStore:
         child to an already completed source lease.
         """
 
+        if (type(observed_read_verifier_floor) is not int
+                or observed_read_verifier_floor not in {0, 10}):
+            raise ValueError("observed-read proof floor must be disabled or ten requests")
         if (not source_evidence or len(source_evidence) > 8
                 or any(not ticket_id or not refs or len(refs) > 16
                        or len(set(refs)) != len(refs) for ticket_id, refs in source_evidence.items())):
@@ -539,6 +543,13 @@ class PostgresStore:
         admission_payload = {"source_evidence": source_payload}
         if decision_payload is not None:
             admission_payload["controller_decision"] = decision_payload
+        if (observed_read_verifier_floor and (
+                decision_payload is None
+                or decision_payload["kind"] != OpportunityKind.CROSS_PERSONA_READ.value
+                or ticket.mission.request_budget < 1)):
+            raise ValueError("proof floor requires an observed cross-persona read decision")
+        if observed_read_verifier_floor:
+            admission_payload["observed_read_verifier_floor"] = observed_read_verifier_floor
         with self._connection() as conn:
             engagement = self._engagement_row(conn)
             if engagement["stop_reason"]:
@@ -586,6 +597,17 @@ class PostgresStore:
                 if existing is None or existing["payload"] != _json_value(ticket.mission.to_record()):
                     raise ValueError("evidence-derived ticket changed after admission")
                 return False
+            if observed_read_verifier_floor:
+                # The planner's capacity snapshot can race with another
+                # reservation. This exact admission owns the engagement row
+                # lock, so the new read plus independent proof must fit now.
+                existing_hold = self._pending_observed_read_proof_floor(
+                    conn, ticket.id, observed_read_verifier_floor,
+                )
+                required = (ticket.mission.request_budget
+                            + observed_read_verifier_floor + existing_hold)
+                if engagement["requests_reserved"] + required > engagement["max_requests"]:
+                    raise BudgetExceeded("read and independent proof allowance cannot be protected")
             inserted = self._insert_ticket(conn, ticket, _policy_from_record(engagement["policy"]))
             if not inserted:
                 raise ValueError("ticket already exists without the same evidence-derived admission")
@@ -1190,10 +1212,240 @@ class PostgresStore:
             ).fetchone()
             return held is None
 
-    def reserve_requests(self, lease: Lease, count: int, reservation_key: str) -> bool:
-        """Charge capacity before dispatch; duplicate keys do not charge twice."""
+    def reconcile_local_read_account_lock(
+        self, source_ticket_id: str, recovery_lease: Lease,
+        login_ref: str, identity_ref: str, *, tenant: str, base_url: str,
+    ) -> bool:
+        """Release one local read account lock after a later, fresh identity read-back.
 
-        if count < 1 or not reservation_key:
+        This fixture-only gate is deliberately unavailable for public targets.
+        A live controller still needs independently attested relay traffic and
+        an isolated recovery mission before it can generalize this operation.
+        The original uncertain ticket remains INCOMPLETE, without a retry.
+        """
+
+        if (not source_ticket_id or not tenant or not login_ref or not identity_ref
+                or login_ref == identity_ref):
+            raise SessionFreshnessError("reconciliation needs distinct login and identity evidence")
+        base = base_url.rstrip("/")
+        parsed = urlsplit(base)
+        try:
+            loopback = ipaddress.ip_address(parsed.hostname or "").is_loopback
+        except ValueError:
+            loopback = False
+        if (not loopback or parsed.path not in {"", "/"} or parsed.query or parsed.fragment
+                or parsed.username or parsed.password):
+            raise SessionFreshnessError("read lock reconciliation is limited to loopback fixtures")
+        login_url, identity_url = base + "/login", base + "/api/me"
+        with self._connection() as conn:
+            engagement = self._engagement_row(conn)
+            policy = _policy_from_record(engagement["policy"])
+            if engagement["stop_reason"]:
+                raise PolicyBlocked("engagement has stopped")
+            PolicyEnforcer(policy).check_window()
+            try:
+                local_policy = (policy.allowed_ip_networks
+                                and all(ipaddress.ip_network(network).is_loopback
+                                        for network in policy.allowed_ip_networks)
+                                and all(ipaddress.ip_address(urlsplit(origin).hostname or "").is_loopback
+                                        for origin in policy.allowed_origins))
+            except ValueError:
+                local_policy = False
+            if (policy.allow_mutations or not local_policy
+                    or base not in policy.allowed_origins
+                    or login_url not in policy.authentication_urls):
+                raise SessionFreshnessError("reconciliation requires a read-only loopback policy")
+            source = conn.execute(
+                "SELECT * FROM tickets WHERE engagement_id=%s AND ticket_id=%s FOR UPDATE",
+                (self.engagement_id, source_ticket_id),
+            ).fetchone()
+            if source is None or source["status"] != TicketStatus.INCOMPLETE:
+                raise SessionFreshnessError("source ticket is not incomplete")
+            source_mission = _mission_from_record(source["payload"])
+            lock_key = "account:" + source_mission.persona
+            if (not source["replay_safe"] or source_mission.persistent_action
+                    or source_mission.persona == "unauthenticated"
+                    or lock_key not in source_mission.resource_locks
+                    or not set(source_mission.permitted_tools).issubset(
+                        {"http_executor", "proxied_http"})
+                    or not set(source_mission.permitted_actions).issubset({"authenticate", "read"})
+                    or not source_mission.request_allowlist
+                    or any(method not in {"GET", "HEAD"}
+                           and (method, url) != ("POST", login_url)
+                           for method, url in source_mission.request_allowlist)):
+                raise SessionFreshnessError("source may have performed non-replayable work")
+            held = conn.execute(
+                """SELECT * FROM resource_leases WHERE engagement_id=%s AND lock_key=%s
+                   FOR UPDATE""", (self.engagement_id, lock_key),
+            ).fetchone()
+            if (held is None or not held["quarantined"]
+                    or held["ticket_id"] != source_ticket_id):
+                raise SessionFreshnessError("source account lock is not quarantined")
+            failure = conn.execute(
+                """SELECT event_id FROM events WHERE engagement_id=%s AND ticket_id=%s
+                   AND event_type IN ('LEASE_EXPIRED','WORKER_FAILURE','WORKER_RESULT')
+                   AND payload->>'status'='INCOMPLETE' ORDER BY event_id DESC LIMIT 1""",
+                (self.engagement_id, source_ticket_id),
+            ).fetchone()
+            if failure is None:
+                raise SessionFreshnessError("source has no durable incomplete transition")
+            source_acquired = conn.execute(
+                """SELECT event_id,payload->>'owner' AS owner FROM events
+                   WHERE engagement_id=%s AND ticket_id=%s
+                     AND event_type='LEASE_ACQUIRED' AND payload->>'lease_id'=%s
+                   ORDER BY event_id DESC LIMIT 1""",
+                (self.engagement_id, source_ticket_id, held["lease_id"]),
+            ).fetchone()
+            if source_acquired is None or source_acquired["event_id"] >= failure["event_id"]:
+                raise SessionFreshnessError("quarantined lock lacks its source lease history")
+            recovery = self._live_lease(conn, recovery_lease)
+            mission = _mission_from_record(recovery["payload"])
+            if (mission.ticket_id == source_ticket_id or mission.persona != source_mission.persona
+                    or recovery_lease.owner == source_acquired["owner"]
+                    or mission.persistent_action or not recovery["replay_safe"]
+                    or mission.resource_locks
+                    or not set(mission.permitted_tools).issubset(
+                        {"http_executor", "proxied_http"})
+                    or set(mission.permitted_actions) != {"authenticate", "read"}
+                    or set(mission.request_allowlist) != {
+                        ("POST", login_url), ("GET", identity_url),
+                    }
+                    or mission.target_url != identity_url):
+                raise SessionFreshnessError("recovery lease is not a bounded authentication read")
+            acquired = conn.execute(
+                """SELECT event_id FROM events WHERE engagement_id=%s AND ticket_id=%s
+                   AND event_type='LEASE_ACQUIRED' AND payload->>'lease_id'=%s
+                   ORDER BY event_id DESC LIMIT 1""",
+                (self.engagement_id, mission.ticket_id, recovery_lease.lease_id),
+            ).fetchone()
+            if acquired is None or acquired["event_id"] <= failure["event_id"]:
+                raise SessionFreshnessError("recovery lease did not start after source failure")
+            captures = conn.execute(
+                """SELECT e.event_id,e.payload->>'evidence_hash' AS ref
+                   FROM events e JOIN workflow_captures c
+                     ON c.engagement_id=e.engagement_id
+                    AND c.capture_id::text=e.payload->>'capture_id'
+                   WHERE e.engagement_id=%s AND e.ticket_id=%s
+                     AND e.event_type='WORKFLOW_CAPTURE_RECORDED'
+                     AND c.ticket_id=%s AND c.lease_id=%s
+                     AND c.evidence_hash=ANY(%s)
+                   ORDER BY e.event_id""",
+                (self.engagement_id, mission.ticket_id, mission.ticket_id,
+                 recovery_lease.lease_id, [login_ref, identity_ref]),
+            ).fetchall()
+            if (len(captures) != 2 or [row["ref"] for row in captures] != [login_ref, identity_ref]
+                    or captures[0]["event_id"] <= acquired["event_id"]):
+                raise SessionFreshnessError("recovery captures are missing or out of order")
+            reused = conn.execute(
+                """SELECT 1 FROM artifact_provenance WHERE engagement_id=%s
+                   AND sha256=ANY(%s) AND lease_id<>%s LIMIT 1""",
+                (self.engagement_id, [login_ref, identity_ref], recovery_lease.lease_id),
+            ).fetchone()
+            if reused:
+                raise SessionFreshnessError("recovery capture repeats bytes from another lease")
+            self._session_fingerprint(
+                conn, (login_ref, identity_ref), ticket_id=mission.ticket_id,
+                lease_id=recovery_lease.lease_id, worker_id=recovery_lease.owner,
+                persona=mission.persona, tenant=tenant, base_url=base,
+            )
+            for ref in (login_ref, identity_ref):
+                capture = self._session_capture(
+                    conn, ref, ticket_id=mission.ticket_id,
+                    lease_id=recovery_lease.lease_id, worker_id=recovery_lease.owner,
+                )
+                for field in ("request_headers", "response_headers"):
+                    headers = capture.get(field)
+                    if (not isinstance(headers, list)
+                            or any(not isinstance(item, list) or len(item) != 2
+                                   or not isinstance(item[0], str)
+                                   or item[0].lower() in {"cookie", "set-cookie"}
+                                   for item in headers)):
+                        raise SessionFreshnessError("recovery must use Bearer without cookies")
+            removed = conn.execute(
+                """DELETE FROM resource_leases WHERE engagement_id=%s AND lock_key=%s
+                   AND ticket_id=%s AND lease_id=%s AND quarantined=true
+                   RETURNING lock_key""",
+                (self.engagement_id, lock_key, source_ticket_id, held["lease_id"]),
+            ).fetchone()
+            if removed is None:
+                raise SessionFreshnessError("quarantined lock changed during reconciliation")
+            self._event(conn, self.engagement_id, source_ticket_id,
+                        "READ_ACCOUNT_LOCK_RECONCILED", {
+                            "lock_key": lock_key,
+                            "source_lease_id": held["lease_id"],
+                            "source_failure_event_id": failure["event_id"],
+                            "recovery_ticket_id": mission.ticket_id,
+                            "recovery_lease_id": recovery_lease.lease_id,
+                            "login_ref": login_ref,
+                            "identity_ref": identity_ref,
+                        })
+            return True
+
+    def _pending_observed_read_proof_floor(
+        self, conn: psycopg.Connection, requester_ticket_id: str,
+        per_path_floor: int,
+    ) -> int:
+        """Calculate remaining proof capacity held by durable read paths.
+
+        The caller holds the engagement row lock. An active read holds its
+        unspent request budget for itself and its independent verifier. The
+        read may spend its own read portion but preserves the proof portion.
+        An assigned verifier may spend its own path's allowance, but cannot
+        spend another pending candidate's allowance. A read ticket holds
+        capacity while READY or LEASED; its candidate continues that hold
+        until a terminal decision.
+        Requests already reserved by another path's verifier reduce that
+        path's remaining hold rather than double counting it.
+        """
+
+        row = conn.execute(
+            """SELECT COALESCE(sum(
+                     CASE
+                       WHEN c.status IN ('CANDIDATE','NEEDS_VERIFICATION') THEN
+                         CASE WHEN a.verifier_ticket_id=%s THEN 0
+                              ELSE GREATEST(0, %s - COALESCE(v.requests_reserved, 0))
+                         END
+                       WHEN t.status IN ('READY','LEASED') THEN
+                         %s + CASE WHEN t.ticket_id=%s THEN 0
+                                   ELSE GREATEST(0, t.request_budget-t.requests_reserved)
+                              END
+                       ELSE 0
+                     END
+                   ), 0) AS held
+               FROM tickets t
+               JOIN events e ON e.engagement_id=t.engagement_id
+                 AND e.ticket_id=t.ticket_id
+                 AND e.event_type='TICKET_EVIDENCE_DERIVED'
+                 AND e.payload->'controller_decision'->>'strategy'='bounded_observed_v1'
+                 AND e.payload->'controller_decision'->>'kind'='CROSS_PERSONA_READ'
+               LEFT JOIN candidates c ON c.engagement_id=t.engagement_id
+                 AND c.ticket_id=t.ticket_id
+               LEFT JOIN verification_assignments a ON a.candidate_id=c.candidate_id
+               LEFT JOIN tickets v ON v.engagement_id=t.engagement_id
+                 AND v.ticket_id=a.verifier_ticket_id
+               WHERE t.engagement_id=%s
+                 AND (t.status IN ('READY','LEASED')
+                      OR c.status IN ('CANDIDATE','NEEDS_VERIFICATION'))""",
+            (requester_ticket_id, per_path_floor, per_path_floor,
+             requester_ticket_id, self.engagement_id),
+        ).fetchone()
+        return int(row["held"])
+
+    def reserve_requests(
+        self, lease: Lease, count: int, reservation_key: str, *,
+        observed_read_verifier_floor: int = 0,
+    ) -> bool:
+        """Charge capacity before dispatch; duplicate keys do not charge twice.
+
+        A reviewed observed-read RPC runtime may opt into a ten-request
+        verifier floor. It is not a spent reservation or a refund: this
+        transaction denies unrelated work that would consume the remaining
+        proof allowance. The ordinary store path stays unchanged by default.
+        """
+
+        if (count < 1 or not reservation_key
+                or type(observed_read_verifier_floor) is not int
+                or observed_read_verifier_floor not in {0, 10}):
             raise ValueError("positive count and reservation key required")
         with self._connection() as conn:
             engagement = self._engagement_row(conn)
@@ -1210,8 +1462,16 @@ class PostgresStore:
                 if prior["count"] != count:
                     raise ValueError("reservation key reused with different count")
                 return False
-            if (engagement["requests_reserved"] + count > engagement["max_requests"]
-                    or row["requests_reserved"] + count > row["request_budget"]):
+            if row["requests_reserved"] + count > row["request_budget"]:
+                raise BudgetExceeded("request budget exhausted")
+            if observed_read_verifier_floor:
+                held = self._pending_observed_read_proof_floor(
+                    conn, lease.ticket.id, observed_read_verifier_floor,
+                )
+                available = engagement["max_requests"] - held
+                if engagement["requests_reserved"] + count > available:
+                    raise BudgetExceeded("independent proof request allowance is reserved")
+            elif engagement["requests_reserved"] + count > engagement["max_requests"]:
                 raise BudgetExceeded("request budget exhausted")
             conn.execute(
                 """INSERT INTO request_reservations(engagement_id,ticket_id,reservation_key,count)
@@ -4176,6 +4436,27 @@ class PostgresStore:
                 raise KeyError(ticket_id)
             return TicketStatus(row["status"])
 
+    def ticket_admitted_at(self, ticket_id: str) -> datetime:
+        """Return the one durable admission time for an exact account challenge.
+
+        A restarted controller must not reset mail freshness to its own start
+        time after a persistent registration has already occurred.
+        """
+
+        if not isinstance(ticket_id, str) or not ticket_id:
+            raise ValueError("ticket admission requires an exact ticket ID")
+        with self._connection() as conn:
+            rows = conn.execute(
+                """SELECT occurred_at FROM events
+                   WHERE engagement_id=%s AND ticket_id=%s
+                     AND event_type='TICKET_ADMITTED'
+                   ORDER BY event_id LIMIT 2""",
+                (self.engagement_id, ticket_id),
+            ).fetchall()
+            if len(rows) != 1:
+                raise ValueError("ticket lacks one durable admission event")
+            return rows[0]["occurred_at"]
+
     def candidate_status(self, candidate_id: str) -> CandidateStatus:
         with self._connection() as conn:
             row = conn.execute(
@@ -4515,3 +4796,58 @@ class PostgresStore:
         if len(rows) > 1:
             raise ValueError("route validation admission is not unique")
         return self._route_validation_record(rows[0]) if rows else None
+
+    def observed_read_admissions(self, *, after_event_id: int = 0,
+                                 limit: int = 64) -> tuple[dict, ...]:
+        """Page exact accepted cross-persona read admissions for controller recovery.
+
+        This returns IDs, hashes and canonical tickets only. Raw captures and
+        protected values remain in the controller's local artifact store.
+        """
+
+        if (not isinstance(after_event_id, int) or isinstance(after_event_id, bool)
+                or after_event_id < 0 or not isinstance(limit, int)
+                or isinstance(limit, bool) or not 1 <= limit <= 256):
+            raise ValueError("observed read admission cursor or page limit is invalid")
+        with self._connection() as conn:
+            rows = conn.execute(
+                """SELECT e.event_id,e.payload AS admission_payload,t.*
+                   FROM events e JOIN tickets t ON t.ticket_id=e.ticket_id
+                     AND t.engagement_id=e.engagement_id
+                   WHERE e.engagement_id=%s AND e.event_id>%s
+                     AND e.event_type='TICKET_EVIDENCE_DERIVED'
+                     AND e.payload->'controller_decision'->>'kind'='CROSS_PERSONA_READ'
+                   ORDER BY e.event_id LIMIT %s""",
+                (self.engagement_id, after_event_id, limit),
+            ).fetchall()
+        records: list[dict] = []
+        for row in rows:
+            payload = row["admission_payload"]
+            decision = payload.get("controller_decision") if isinstance(payload, dict) else None
+            sources = payload.get("source_evidence") if isinstance(payload, dict) else None
+            floor = payload.get("observed_read_verifier_floor", 0) if isinstance(payload, dict) else None
+            if (not isinstance(decision, dict)
+                    or decision.get("strategy") != "bounded_observed_v1"
+                    or decision.get("kind") != "CROSS_PERSONA_READ"
+                    or type(floor) is not int or floor not in {0, 10}
+                    or not isinstance(sources, dict) or not 1 <= len(sources) <= 8
+                    or any(not isinstance(key, str) or not key
+                           or not isinstance(refs, list) or not 1 <= len(refs) <= 16
+                           or any(not isinstance(ref, str)
+                                  or re.fullmatch(r"[0-9a-f]{64}", ref) is None
+                                  for ref in refs)
+                           for key, refs in sources.items())):
+                raise ValueError("observed read admission metadata is malformed")
+            ticket = _stored_from_row(row)
+            if (set(sources) != set(ticket.mission.prerequisites)
+                    or decision.get("source_artifact_ids") is None
+                    or not set(decision["source_artifact_ids"]).issubset(
+                        ref for refs in sources.values() for ref in refs
+                    )):
+                raise ValueError("observed read admission basis disagrees with mission")
+            records.append({
+                "event_id": row["event_id"], "ticket": ticket,
+                "source_evidence": {key: tuple(refs) for key, refs in sources.items()},
+                "observed_read_verifier_floor": floor,
+            })
+        return tuple(records)
